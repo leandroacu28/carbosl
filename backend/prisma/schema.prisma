@@ -1,0 +1,358 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  MASTER
+  ADMIN
+  EMPLOYEE
+}
+
+model User {
+  id            Int      @id @default(autoincrement())
+  /// Profile fields are required by the API; only the initial MASTER lacks them.
+  firstName     String?  @db.VarChar(100)
+  lastName      String?  @db.VarChar(100)
+  /// Digits only.
+  dni           String?  @unique @db.VarChar(8)
+  /// Always stored lowercase.
+  username      String   @unique @db.VarChar(64)
+  passwordHash  String   @db.VarChar(255)
+  role          Role
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  creatorUserId Int?
+  /// Null until the first edit.
+  updaterUserId Int?
+
+  creator           User?           @relation("UserCreator", fields: [creatorUserId], references: [id], onDelete: Restrict)
+  updater           User?           @relation("UserUpdater", fields: [updaterUserId], references: [id], onDelete: Restrict)
+  createdUsers      User[]          @relation("UserCreator")
+  updatedUsers      User[]          @relation("UserUpdater")
+  createdSectors    Sector[]        @relation("SectorCreator")
+  updatedSectors    Sector[]        @relation("SectorUpdater")
+  createdCategories Category[]      @relation("CategoryCreator")
+  updatedCategories Category[]      @relation("CategoryUpdater")
+  createdAttributes Attribute[]     @relation("AttributeCreator")
+  updatedAttributes Attribute[]     @relation("AttributeUpdater")
+  createdProducts   Product[]       @relation("ProductCreator")
+  updatedProducts   Product[]       @relation("ProductUpdater")
+  createdRevisions  SheetRevision[] @relation("SheetRevisionCreator")
+  updatedRevisions  SheetRevision[] @relation("SheetRevisionUpdater")
+  createdDimensions TagDimension[]  @relation("TagDimensionCreator")
+  updatedDimensions TagDimension[]  @relation("TagDimensionUpdater")
+  createdTags       Tag[]           @relation("TagCreator")
+  updatedTags       Tag[]           @relation("TagUpdater")
+  productTags       ProductTag[]
+
+  @@index([creatorUserId])
+  @@index([updaterUserId])
+}
+
+model SystemSetting {
+  key       String   @id @db.VarChar(191)
+  value     String   @db.Text
+  updatedAt DateTime @updatedAt
+}
+
+/// Production area of the plant, e.g. Terminados Monolíticos.
+model Sector {
+  id            Int      @id @default(autoincrement())
+  name          String   @unique @db.VarChar(100)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  creatorUserId Int?
+  /// Null until the first edit.
+  updaterUserId Int?
+
+  creator    User?             @relation("SectorCreator", fields: [creatorUserId], references: [id], onDelete: Restrict)
+  updater    User?             @relation("SectorUpdater", fields: [updaterUserId], references: [id], onDelete: Restrict)
+  categories Category[]
+  /// Template of the technical sheet shared by the products of the sector.
+  attributes SectorAttribute[]
+
+  @@index([creatorUserId])
+  @@index([updaterUserId])
+}
+
+/// Product family within a sector, e.g. Aislantes.
+model Category {
+  id            Int      @id @default(autoincrement())
+  sectorId      Int
+  name          String   @db.VarChar(100)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  creatorUserId Int?
+  /// Null until the first edit.
+  updaterUserId Int?
+
+  sector   Sector    @relation(fields: [sectorId], references: [id], onDelete: Restrict)
+  creator  User?     @relation("CategoryCreator", fields: [creatorUserId], references: [id], onDelete: Restrict)
+  updater  User?     @relation("CategoryUpdater", fields: [updaterUserId], references: [id], onDelete: Restrict)
+  products Product[]
+
+  @@unique([sectorId, name])
+  @@index([creatorUserId])
+  @@index([updaterUserId])
+}
+
+/// Section of the technical sheet where an attribute is shown.
+enum AttributeBlock {
+  HEADER
+  CHEMICAL_COMPOSITION
+  PHYSICAL_PROPERTIES
+  OTHER
+}
+
+/// Shape of the values that products give to an attribute.
+enum AttributeValueType {
+  /// Free text.
+  TEXT
+  /// One of the attribute options.
+  OPTION
+  /// A number, possibly a bound (< 0.5, > 99) or a range, with an optional
+  /// test condition.
+  NUMBER
+  /// Numbers measured at different test temperatures.
+  SERIES
+}
+
+/// Characteristic that technical sheets can measure, e.g. Densidad aparente.
+model Attribute {
+  id            Int                @id @default(autoincrement())
+  name          String             @unique @db.VarChar(100)
+  /// As printed on the sheets, e.g. g/cm³. Null when the attribute has none.
+  unit          String?            @db.VarChar(30)
+  block         AttributeBlock
+  valueType     AttributeValueType
+  /// Offered as a filter when searching products.
+  filterable    Boolean            @default(false)
+  isActive      Boolean            @default(true)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  creatorUserId Int?
+  /// Null until the first edit.
+  updaterUserId Int?
+
+  creator User?             @relation("AttributeCreator", fields: [creatorUserId], references: [id], onDelete: Restrict)
+  updater User?             @relation("AttributeUpdater", fields: [updaterUserId], references: [id], onDelete: Restrict)
+  options AttributeOption[]
+  sectors SectorAttribute[]
+  values  SheetValue[]
+
+  @@index([creatorUserId])
+  @@index([updaterUserId])
+}
+
+/// Allowed value of an OPTION attribute, e.g. hidráulica for Liga. Options
+/// are deactivated rather than deleted.
+model AttributeOption {
+  id          Int     @id @default(autoincrement())
+  attributeId Int
+  value       String  @db.VarChar(100)
+  /// Display order within the attribute, starting at 1.
+  position    Int
+  isActive    Boolean @default(true)
+
+  attribute Attribute    @relation(fields: [attributeId], references: [id], onDelete: Cascade)
+  values    SheetValue[]
+
+  @@unique([attributeId, value])
+}
+
+/// Attribute in the technical sheet template of a sector.
+model SectorAttribute {
+  id          Int      @id @default(autoincrement())
+  sectorId    Int
+  attributeId Int
+  /// Order within the template, contiguous from 1.
+  position    Int
+  /// Whether every product of the sector must have a value.
+  required    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  sector    Sector    @relation(fields: [sectorId], references: [id], onDelete: Restrict)
+  attribute Attribute @relation(fields: [attributeId], references: [id], onDelete: Restrict)
+
+  @@unique([sectorId, attributeId])
+  @@index([attributeId])
+}
+
+/// Product of the catalog. Its technical sheet is kept as revisions.
+model Product {
+  id            Int      @id @default(autoincrement())
+  name          String   @unique @db.VarChar(100)
+  /// Code printed on the technical sheet, e.g. A023. Kept across revisions.
+  code          String   @unique @db.VarChar(20)
+  categoryId    Int
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  creatorUserId Int?
+  /// Null until the first edit.
+  updaterUserId Int?
+
+  category  Category        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  creator   User?           @relation("ProductCreator", fields: [creatorUserId], references: [id], onDelete: Restrict)
+  updater   User?           @relation("ProductUpdater", fields: [updaterUserId], references: [id], onDelete: Restrict)
+  revisions SheetRevision[]
+  tags      ProductTag[]
+
+  @@index([categoryId])
+  @@index([creatorUserId])
+  @@index([updaterUserId])
+}
+
+/// Revision of a technical sheet, e.g. Rev.05 of 29/08/2014. The highest
+/// number is the current one; earlier revisions are frozen.
+model SheetRevision {
+  id            Int      @id @default(autoincrement())
+  productId     Int
+  number        Int
+  date          DateTime @db.Date
+  /// Why the revision was created. Required when starting a new revision;
+  /// optional for the first one; null for revisions older than the field.
+  detail        String?  @db.VarChar(1000)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  creatorUserId Int?
+  /// Null until the first edit.
+  updaterUserId Int?
+
+  product Product      @relation(fields: [productId], references: [id], onDelete: Restrict)
+  creator User?        @relation("SheetRevisionCreator", fields: [creatorUserId], references: [id], onDelete: Restrict)
+  updater User?        @relation("SheetRevisionUpdater", fields: [updaterUserId], references: [id], onDelete: Restrict)
+  values  SheetValue[]
+
+  @@unique([productId, number])
+  @@index([creatorUserId])
+  @@index([updaterUserId])
+}
+
+/// How a numeric value bounds the measure: = 71, > 99, < 0.5, 5.0 - 6.5 or --.
+enum NumericQualifier {
+  EQ
+  LT
+  GT
+  RANGE
+  NOT_APPLICABLE
+}
+
+/// Value of an attribute in a sheet revision. Which columns are used
+/// depends on the attribute type: TEXT uses text; OPTION uses optionId;
+/// NUMBER uses text (as printed), qualifier, bounds and condition; SERIES
+/// uses points and condition.
+model SheetValue {
+  id          Int               @id @default(autoincrement())
+  revisionId  Int
+  attributeId Int
+  text        String?           @db.Text
+  optionId    Int?
+  qualifier   NumericQualifier?
+  minValue    Decimal?          @db.Decimal(14, 4)
+  maxValue    Decimal?          @db.Decimal(14, 4)
+  /// Test condition as printed, e.g. 5 hs, 1665 ºC.
+  condition   String?           @db.VarChar(100)
+
+  revision  SheetRevision    @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+  attribute Attribute        @relation(fields: [attributeId], references: [id], onDelete: Restrict)
+  option    AttributeOption? @relation(fields: [optionId], references: [id], onDelete: Restrict)
+  points    SeriesPoint[]
+
+  @@unique([revisionId, attributeId])
+  @@index([attributeId])
+  @@index([optionId])
+}
+
+/// Measure of a SERIES value at a test temperature, e.g. > 70 @ 816 ºC.
+model SeriesPoint {
+  id           Int              @id @default(autoincrement())
+  sheetValueId Int
+  /// Order within the series, starting at 1.
+  position     Int
+  /// Test temperature in ºC; null for a measure without one.
+  temperature  Int?
+  /// As printed, e.g. > 70.
+  text         String           @db.VarChar(50)
+  qualifier    NumericQualifier
+  minValue     Decimal?         @db.Decimal(14, 4)
+  maxValue     Decimal?         @db.Decimal(14, 4)
+
+  value SheetValue @relation(fields: [sheetValueId], references: [id], onDelete: Cascade)
+
+  @@unique([sheetValueId, position])
+}
+
+/**
+ * Criterion that classifies products across sectors, e.g. Atmósfera. Tags
+ * describe what a product is for, so they belong to the product, not to a
+ * sheet revision.
+ */
+model TagDimension {
+  id            Int      @id @default(autoincrement())
+  name          String   @unique @db.VarChar(100)
+  /// Display order, starting at 1.
+  position      Int
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  creatorUserId Int?
+  /// Null until the first edit.
+  updaterUserId Int?
+
+  creator User? @relation("TagDimensionCreator", fields: [creatorUserId], references: [id], onDelete: Restrict)
+  updater User? @relation("TagDimensionUpdater", fields: [updaterUserId], references: [id], onDelete: Restrict)
+  tags    Tag[]
+
+  @@index([creatorUserId])
+  @@index([updaterUserId])
+}
+
+/// Value of a dimension, e.g. Reductora. Deactivated rather than deleted.
+model Tag {
+  id            Int      @id @default(autoincrement())
+  dimensionId   Int
+  name          String   @db.VarChar(100)
+  /// Display order within the dimension, starting at 1.
+  position      Int
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  creatorUserId Int?
+  /// Null until the first edit.
+  updaterUserId Int?
+
+  dimension TagDimension @relation(fields: [dimensionId], references: [id], onDelete: Restrict)
+  creator   User?        @relation("TagCreator", fields: [creatorUserId], references: [id], onDelete: Restrict)
+  updater   User?        @relation("TagUpdater", fields: [updaterUserId], references: [id], onDelete: Restrict)
+  products  ProductTag[]
+
+  @@unique([dimensionId, name])
+  @@index([creatorUserId])
+  @@index([updaterUserId])
+}
+
+/// Tag assigned to a product.
+model ProductTag {
+  productId     Int
+  tagId         Int
+  createdAt     DateTime @default(now())
+  creatorUserId Int?
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  tag     Tag     @relation(fields: [tagId], references: [id], onDelete: Restrict)
+  creator User?   @relation(fields: [creatorUserId], references: [id], onDelete: Restrict)
+
+  @@id([productId, tagId])
+  @@index([tagId])
+  @@index([creatorUserId])
+}

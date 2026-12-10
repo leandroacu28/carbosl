@@ -1,4 +1,5 @@
 import type {
+  AssignableProfile,
   Attribute,
   AttributeDetail,
   AttributeInput,
@@ -8,8 +9,10 @@ import type {
   CategoryInput,
   CreateProductInput,
   CreateUserInput,
+  DashboardSummary,
   ListAttributesParams,
   ListCategoriesParams,
+  ListPermissionProfilesParams,
   ListProductsParams,
   ListSectorsParams,
   ListUsersParams,
@@ -18,6 +21,9 @@ import type {
   ManagedUserDetail,
   NewRevisionInput,
   Page,
+  PermissionProfile,
+  PermissionProfileDetail,
+  PermissionProfileInput,
   Product,
   ProductDetail,
   Revision,
@@ -123,6 +129,11 @@ export const api = {
   login: (input: LoginInput) =>
     request<User>("/auth/login", json("POST", input)),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
+  /** Home page figures; needs READ in Productos. */
+  dashboard: {
+    summary: (signal?: AbortSignal) =>
+      request<DashboardSummary>("/dashboard", { signal }),
+  },
   users: {
     list: (
       { page, pageSize, search, role }: ListUsersParams,
@@ -142,6 +153,34 @@ export const api = {
       request<ManagedUser>("/users", json("POST", input)),
     update: (id: number, input: UpdateUserInput) =>
       request<ManagedUser>(`/users/${id}`, json("PATCH", input)),
+    /**
+     * Active profiles the signed-in user may assign, by name: every one for
+     * MASTER and ADMIN, those within its own levels for an EMPLOYEE. Needs
+     * FULL in Usuarios.
+     */
+    assignableProfiles: (signal?: AbortSignal) =>
+      request<AssignableProfile[]>("/users/assignable-profiles", { signal }),
+  },
+  /** Section access of EMPLOYEE users; only MASTER and ADMIN manage them. */
+  permissionProfiles: {
+    list: (params: ListPermissionProfilesParams, signal?: AbortSignal) =>
+      request<Page<PermissionProfile>>(
+        `/permission-profiles?${pageQuery(params)}`,
+        { signal },
+      ),
+    /** One profile, with the names of its creator and last editor. */
+    get: (id: number, signal?: AbortSignal) =>
+      request<PermissionProfileDetail>(`/permission-profiles/${id}`, {
+        signal,
+      }),
+    create: (input: Omit<PermissionProfileInput, "isActive">) =>
+      request<PermissionProfile>("/permission-profiles", json("POST", input)),
+    /** Omitted fields are left unchanged; permissions replace the matrix. */
+    update: (id: number, input: Partial<PermissionProfileInput>) =>
+      request<PermissionProfileDetail>(
+        `/permission-profiles/${id}`,
+        json("PATCH", input),
+      ),
   },
   sectors: {
     list: (params: ListSectorsParams, signal?: AbortSignal) =>
@@ -208,7 +247,7 @@ export const api = {
       request<RevisionSummary[]>(`/products/${id}/revisions`, { signal }),
     revision: (id: number, number: number, signal?: AbortSignal) =>
       request<Revision>(`/products/${id}/revisions/${number}`, { signal }),
-    /** Starts a revision as a copy of the current one. */
+    /** Creates a revision with its values; the current one becomes history. */
     newRevision: (id: number, input: NewRevisionInput) =>
       request<Revision>(`/products/${id}/revisions`, json("POST", input)),
     /** Replaces the classification tags of the product. */
@@ -284,10 +323,9 @@ export const api = {
     get: (sectorId: number, signal?: AbortSignal) =>
       request<SectorTemplate>(`/sectors/${sectorId}/attributes`, { signal }),
     available: (sectorId: number, signal?: AbortSignal) =>
-      request<AttributeSummary[]>(
-        `/sectors/${sectorId}/attributes/available`,
-        { signal },
-      ),
+      request<AttributeSummary[]>(`/sectors/${sectorId}/attributes/available`, {
+        signal,
+      }),
     add: (sectorId: number, attributeId: number, required: boolean) =>
       request<SectorTemplate>(
         `/sectors/${sectorId}/attributes`,
@@ -304,8 +342,11 @@ export const api = {
         json("PUT", { attributeIds }),
       ),
     remove: (sectorId: number, attributeId: number) =>
-      request<SectorTemplate>(`/sectors/${sectorId}/attributes/${attributeId}`, {
-        method: "DELETE",
-      }),
+      request<SectorTemplate>(
+        `/sectors/${sectorId}/attributes/${attributeId}`,
+        {
+          method: "DELETE",
+        },
+      ),
   },
 };

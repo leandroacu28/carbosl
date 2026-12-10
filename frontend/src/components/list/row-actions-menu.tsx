@@ -14,6 +14,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
@@ -28,13 +29,13 @@ interface RowActionsMenuProps {
   label: string;
   /** Omitted when the user cannot edit. */
   onEdit?: (trigger: HTMLElement) => void;
-  /** Pages about the row, shown after "Editar". */
+  /** Pages about the row, shown after "Editar" and before "Información". */
   links?: RowLink[];
   /** Opens the read-only details of the row, for every role. */
   onInfo?: (trigger: HTMLElement) => void;
   /**
-   * Deactivates an active row or reactivates an inactive one. Omitted when
-   * the user cannot edit.
+   * Deactivates an active row or reactivates an inactive one. Always the
+   * last item, set apart. Omitted when the user cannot edit.
    */
   onToggleActive?: () => void;
   /** Current state of the row; picks "Dar de baja" or "Dar de alta". */
@@ -62,7 +63,12 @@ export function RowActionsMenu({
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button ref={triggerRef} variant="ghost" size="icon-sm" aria-label={label}>
+        <Button
+          ref={triggerRef}
+          variant="ghost"
+          size="icon-sm"
+          aria-label={label}
+        >
           <EllipsisVerticalIcon aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
@@ -80,12 +86,21 @@ export function RowActionsMenu({
             Editar
           </DropdownMenuItem>
         )}
+        {links.map(({ label: text, href, icon: Icon }) => (
+          <DropdownMenuItem key={href} asChild>
+            <Link href={href}>
+              <Icon aria-hidden="true" />
+              {text}
+            </Link>
+          </DropdownMenuItem>
+        ))}
         {onInfo && (
           <DropdownMenuItem onSelect={() => openDialog(onInfo)}>
             <InfoIcon aria-hidden="true" />
             Información
           </DropdownMenuItem>
         )}
+        {onToggleActive && <DropdownMenuSeparator />}
         {onToggleActive &&
           (active ? (
             <DropdownMenuItem variant="destructive" onSelect={onToggleActive}>
@@ -98,14 +113,6 @@ export function RowActionsMenu({
               Dar de alta
             </DropdownMenuItem>
           ))}
-        {links.map(({ label: text, href, icon: Icon }) => (
-          <DropdownMenuItem key={href} asChild>
-            <Link href={href}>
-              <Icon aria-hidden="true" />
-              {text}
-            </Link>
-          </DropdownMenuItem>
-        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );

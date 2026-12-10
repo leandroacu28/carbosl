@@ -10,14 +10,18 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { AuditInfoDialog } from "@/features/catalog/audit-info-dialog";
 import { CatalogListShell } from "@/features/catalog/catalog-list-shell";
 import { CatalogTable } from "@/features/catalog/catalog-table";
-import { canEditCatalog } from "@/features/catalog/permissions";
 import { StatusFilter } from "@/features/catalog/status-filter";
 import { useEditor } from "@/features/catalog/use-editor";
 import { useSectorOptions } from "@/features/catalog/use-sector-options";
+import {
+  LOOKUPS,
+  PRODUCT_FILTER_SECTIONS,
+} from "@/features/permission-profiles/sections";
 import { usePagedList } from "@/hooks/use-paged-list";
 import { useSessionExpired } from "@/hooks/use-session-expired";
+import { type Access, can, canReadAll } from "@/lib/access";
 import { api, ApiError, UNAVAILABLE_MESSAGE } from "@/lib/api/client";
-import type { ListProductsParams, Product, User } from "@/lib/api/types";
+import type { ListProductsParams, Product } from "@/lib/api/types";
 import { ProductDialog } from "./product-dialog";
 import { formatDate } from "./sheet-format";
 import { TagFilter } from "./tag-filter";
@@ -52,18 +56,27 @@ const STATUS_TOAST_POSITION = "bottom-right";
 const describeProduct = (product: Product) =>
   `${product.name} (${product.code})`;
 
-export function ProductsView({ actor }: { actor: User }) {
+export function ProductsView({ actor }: { actor: Access }) {
   const router = useRouter();
   const list = usePagedList(INITIAL, api.products.list);
   const editor = useEditor<Product>();
   // Read-only details; every role can open them.
   const info = useEditor<Product>();
   const searchRef = useRef<HTMLInputElement>(null);
-  const canEdit = canEditCatalog(actor.role);
+  // Writing is FULL in Productos; each form also needs to read its lists.
+  const canWrite = can(actor, "PRODUCTS", "FULL");
+  const canCreate = canWrite && canReadAll(actor, LOOKUPS.sheetEditor);
+  const canEdit = canWrite && canReadAll(actor, LOOKUPS.productDialog);
+  // A filter whose list cannot be read is left out instead of failing.
+  const showsFilter = {
+    sector: can(actor, PRODUCT_FILTER_SECTIONS.sector, "READ"),
+    category: can(actor, PRODUCT_FILTER_SECTIONS.category, "READ"),
+    tags: can(actor, PRODUCT_FILTER_SECTIONS.tags, "READ"),
+  };
   const handleSessionExpired = useSessionExpired();
   const { sectorId, categoryId, tagIds = [], isActive } = list.filter;
-  const sectorOptions = useSectorOptions();
-  const categoryOptions = useCategoryOptions(sectorId);
+  const sectorOptions = useSectorOptions(showsFilter.sector);
+  const categoryOptions = useCategoryOptions(sectorId, showsFilter.category);
 
   function clearFilters() {
     list.setQuery("");
@@ -115,11 +128,12 @@ export function ProductsView({ actor }: { actor: User }) {
     <>
       <CatalogListShell
         id="products"
+        section="/catalogo/productos"
         title="Productos"
         nouns={["producto", "productos"]}
         list={list}
         create={
-          canEdit
+          canCreate
             ? {
                 label: "Nuevo producto",
                 onClick: () => router.push("/catalogo/productos/nuevo"),
@@ -134,74 +148,80 @@ export function ProductsView({ actor }: { actor: User }) {
         }}
         filters={
           <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-            <div className="w-full sm:w-56">
-              <NativeSelect
-                className="h-9"
-                aria-label="Filtrar por sector"
-                disabled={sectorOptions.sectors === null}
-                value={sectorId ?? ""}
-                onChange={(event) =>
+            {showsFilter.sector && (
+              <div className="w-full sm:w-56">
+                <NativeSelect
+                  className="h-9 bg-card"
+                  aria-label="Filtrar por sector"
+                  disabled={sectorOptions.sectors === null}
+                  value={sectorId ?? ""}
+                  onChange={(event) =>
+                    list.changeFilter({
+                      sectorId: event.target.value
+                        ? Number(event.target.value)
+                        : undefined,
+                      // The category may belong to another sector.
+                      categoryId: undefined,
+                    })
+                  }
+                >
+                  <option value="">
+                    {sectorOptions.sectors !== null
+                      ? "Todos los sectores"
+                      : sectorOptions.error
+                        ? "Sectores no disponibles"
+                        : "Cargando sectores…"}
+                  </option>
+                  {sectorOptions.sectors?.map((sector) => (
+                    <option key={sector.id} value={sector.id}>
+                      {sector.name}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </div>
+            )}
+            {showsFilter.category && (
+              <div className="w-full sm:w-56">
+                <NativeSelect
+                  className="h-9 bg-card"
+                  aria-label="Filtrar por categoría"
+                  disabled={categoryOptions.categories === null}
+                  value={categoryId ?? ""}
+                  onChange={(event) =>
+                    list.changeFilter({
+                      categoryId: event.target.value
+                        ? Number(event.target.value)
+                        : undefined,
+                    })
+                  }
+                >
+                  <option value="">
+                    {categoryOptions.categories !== null
+                      ? "Todas las categorías"
+                      : categoryOptions.error
+                        ? "Categorías no disponibles"
+                        : "Cargando categorías…"}
+                  </option>
+                  {categoryOptions.categories?.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {sectorId === undefined
+                        ? `${category.name} (${category.sector.name})`
+                        : category.name}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </div>
+            )}
+            {showsFilter.tags && (
+              <TagFilter
+                value={tagIds}
+                onChange={(next) =>
                   list.changeFilter({
-                    sectorId: event.target.value
-                      ? Number(event.target.value)
-                      : undefined,
-                    // The category may belong to another sector.
-                    categoryId: undefined,
+                    tagIds: next.length > 0 ? next : undefined,
                   })
                 }
-              >
-                <option value="">
-                  {sectorOptions.sectors !== null
-                    ? "Todos los sectores"
-                    : sectorOptions.error
-                      ? "Sectores no disponibles"
-                      : "Cargando sectores…"}
-                </option>
-                {sectorOptions.sectors?.map((sector) => (
-                  <option key={sector.id} value={sector.id}>
-                    {sector.name}
-                  </option>
-                ))}
-              </NativeSelect>
-            </div>
-            <div className="w-full sm:w-56">
-              <NativeSelect
-                className="h-9"
-                aria-label="Filtrar por categoría"
-                disabled={categoryOptions.categories === null}
-                value={categoryId ?? ""}
-                onChange={(event) =>
-                  list.changeFilter({
-                    categoryId: event.target.value
-                      ? Number(event.target.value)
-                      : undefined,
-                  })
-                }
-              >
-                <option value="">
-                  {categoryOptions.categories !== null
-                    ? "Todas las categorías"
-                    : categoryOptions.error
-                      ? "Categorías no disponibles"
-                      : "Cargando categorías…"}
-                </option>
-                {categoryOptions.categories?.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {sectorId === undefined
-                      ? `${category.name} (${category.sector.name})`
-                      : category.name}
-                  </option>
-                ))}
-              </NativeSelect>
-            </div>
-            <TagFilter
-              value={tagIds}
-              onChange={(next) =>
-                list.changeFilter({
-                  tagIds: next.length > 0 ? next : undefined,
-                })
-              }
-            />
+              />
+            )}
             <StatusFilter
               gender="masculine"
               value={isActive}
@@ -211,7 +231,9 @@ export function ProductsView({ actor }: { actor: User }) {
               <Button
                 variant="outline"
                 className="h-9"
-                title={sectorOptions.error ?? categoryOptions.error ?? undefined}
+                title={
+                  sectorOptions.error ?? categoryOptions.error ?? undefined
+                }
                 onClick={() => {
                   if (sectorOptions.error) sectorOptions.retry();
                   if (categoryOptions.error) categoryOptions.retry();
@@ -248,7 +270,7 @@ export function ProductsView({ actor }: { actor: User }) {
             ]}
             onInfo={info.openEditor}
             onToggleActive={
-              canEdit
+              canWrite
                 ? (product) => void setActive(product, !product.isActive)
                 : undefined
             }

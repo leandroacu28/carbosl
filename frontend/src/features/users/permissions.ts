@@ -1,33 +1,48 @@
+import { type Access, can } from "@/lib/access";
 import type { ManagedUser, Role, User } from "@/lib/api/types";
 
-/** Mirrors the API rules, which are the ones that are enforced. */
+/** Who acts on the users screen: the signed-in user with its levels. */
+export type UserActor = Pick<User, "id"> & Access;
+
+/**
+ * Mirrors the API rules, which are the ones that are enforced. An EMPLOYEE
+ * only manages users with FULL in Usuarios, and then only other employees.
+ */
 const MANAGEABLE_ROLES: Record<Role, readonly Role[]> = {
   MASTER: ["ADMIN", "EMPLOYEE"],
   ADMIN: ["EMPLOYEE"],
-  EMPLOYEE: [],
+  EMPLOYEE: ["EMPLOYEE"],
 };
 
-/** Roles the actor may create, edit and assign. */
-export function assignableRoles(role: Role): readonly Role[] {
-  return MANAGEABLE_ROLES[role];
+/** Roles the actor may create, edit and assign; none without USERS FULL. */
+export function assignableRoles(actor: Access): readonly Role[] {
+  return can(actor, "USERS", "FULL") ? MANAGEABLE_ROLES[actor.role] : [];
 }
 
-export function canManageUsers(role: Role): boolean {
-  return MANAGEABLE_ROLES[role].length > 0;
+export function canManageUsers(actor: Access): boolean {
+  return assignableRoles(actor).length > 0;
 }
 
-/** Users may edit their own data, except username, role and status. */
-export function isSelf(actor: User, target: Pick<ManagedUser, "id">): boolean {
+/** Users may edit their own data, except username, role, status and profile. */
+export function isSelf(
+  actor: Pick<User, "id">,
+  target: Pick<ManagedUser, "id">,
+): boolean {
   return actor.id === target.id;
 }
 
+/**
+ * An EMPLOYEE may also not edit an employee whose profile grants more than its
+ * own. The list does not carry the levels of each profile, so that rule is
+ * left to the API, which answers 403.
+ */
 export function canEditUser(
-  actor: User,
+  actor: UserActor,
   target: Pick<ManagedUser, "id" | "role">,
 ): boolean {
   return (
-    canManageUsers(actor.role) &&
-    (isSelf(actor, target) || assignableRoles(actor.role).includes(target.role))
+    canManageUsers(actor) &&
+    (isSelf(actor, target) || assignableRoles(actor).includes(target.role))
   );
 }
 
@@ -36,10 +51,8 @@ export function canEditUser(
  * own status is locked, so nobody can lock themselves out.
  */
 export function canToggleUserStatus(
-  actor: User,
+  actor: UserActor,
   target: Pick<ManagedUser, "id" | "role">,
 ): boolean {
-  return (
-    !isSelf(actor, target) && assignableRoles(actor.role).includes(target.role)
-  );
+  return !isSelf(actor, target) && assignableRoles(actor).includes(target.role);
 }

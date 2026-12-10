@@ -8,6 +8,7 @@ import type {
   Attribute,
   Category,
   Page,
+  PermissionMap,
   Product,
   ProductDetail,
   Revision,
@@ -16,13 +17,26 @@ import type {
   SheetValue,
   TagDimension,
   TemplateRow,
-  User,
+  SessionUser,
 } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
+import { admin, employee, master, sessionUser } from "@/test/session-users";
+
+/** An EMPLOYEE whose profile only changes products. */
+const productEditor = sessionUser(
+  { id: 4, username: "editor", role: "EMPLOYEE" },
+  { PRODUCTS: "FULL" },
+);
+/** Changes every section but products, which it only reads. */
+const productReader = sessionUser(
+  { id: 5, username: "reader", role: "EMPLOYEE" },
+  { SECTORS: "FULL", CATEGORIES: "FULL", TAGS: "FULL", USERS: "FULL" },
+);
 import { buildValues, SheetEditor } from "./sheet-editor";
 import { ProductsView } from "./products-view";
 import { SheetContent } from "./sheet-content";
 import { SheetView } from "./sheet-view";
+import { today } from "./sheet-format";
 import { TagFilter } from "./tag-filter";
 
 const router = vi.hoisted(() => ({
@@ -38,9 +52,6 @@ const toast = vi.hoisted(() => ({
 }));
 vi.mock("sonner", () => ({ toast }));
 
-const master: User = { id: 1, username: "lacuna", role: "MASTER" };
-const admin: User = { id: 2, username: "admin", role: "ADMIN" };
-const employee: User = { id: 3, username: "employee", role: "EMPLOYEE" };
 
 const audit = {
   isActive: true,
@@ -429,6 +440,98 @@ describe("ProductsView", () => {
     expect(onChange).toHaveBeenLastCalledWith(chosen.slice(1));
   });
 
+  it.each([
+    [productEditor, true],
+    [productReader, false],
+  ])("offers to create products with FULL in Productos (%o)", async (actor, shown) => {
+    vi.spyOn(api.products, "list").mockResolvedValue(pageOf([superflow]));
+    render(<ProductsView actor={actor} />);
+    await screen.findByRole("table");
+    expect(
+      screen.queryAllByRole("button", { name: "Nuevo producto" }),
+    ).toHaveLength(shown ? 1 : 0);
+  });
+
+  /** An EMPLOYEE with FULL in Productos and the given other levels. */
+  const productWriter = (levels: Partial<PermissionMap>) =>
+    sessionUser(
+      { id: 6, username: "writer", role: "EMPLOYEE" },
+      { PRODUCTS: "FULL", ...levels },
+    );
+  async function rowActions(actor: SessionUser) {
+    render(<ProductsView actor={actor} />);
+    await screen.findByRole("table");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Acciones de SUPERFLOW 80 FM (M584)" }),
+    );
+    const menu = await screen.findByRole("menu");
+    return within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent);
+  }
+
+  it.each<[Partial<PermissionMap>, boolean, string[]]>([
+    // The sheet editor also reads the sectors, categories and attributes.
+    [{ ATTRIBUTES: "NONE" }, false, ["Editar", "Ver ficha", "Información", "Dar de baja"]],
+    [{ SECTORS: "NONE" }, false, ["Editar", "Ver ficha", "Información", "Dar de baja"]],
+    // The product dialog reads the categories of the sector.
+    [{ CATEGORIES: "NONE" }, false, ["Ver ficha", "Información", "Dar de baja"]],
+  ])(
+    "hides the forms whose lists cannot be read (%o)",
+    async (levels, creates, items) => {
+      vi.spyOn(api.products, "list").mockResolvedValue(pageOf([superflow]));
+      expect(await rowActions(productWriter(levels))).toEqual(items);
+      expect(
+        screen.queryAllByRole("button", { name: "Nuevo producto" }),
+      ).toHaveLength(creates ? 1 : 0);
+    },
+  );
+
+  it("hides each filter whose list cannot be read", async () => {
+    vi.spyOn(api.products, "list").mockResolvedValue(pageOf([superflow]));
+    const reader = sessionUser(
+      { id: 6, username: "reader", role: "EMPLOYEE" },
+      { SECTORS: "NONE", TAGS: "NONE" },
+    );
+    render(<ProductsView actor={reader} />);
+    await screen.findByRole("table");
+    expect(
+      screen.queryByRole("combobox", { name: "Filtrar por sector" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Filtrar por Etiquetas/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("option", { name: "Todas las categorías" }),
+    ).toBeInTheDocument();
+    // Nothing that would answer 403 is requested, so no error is shown.
+    expect(api.sectors.list).not.toHaveBeenCalled();
+    expect(api.tags.list).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Reintentar filtros" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides the category filter without Categorías", async () => {
+    vi.spyOn(api.products, "list").mockResolvedValue(pageOf([superflow]));
+    render(
+      <ProductsView
+        actor={sessionUser(
+          { id: 6, username: "reader", role: "EMPLOYEE" },
+          { CATEGORIES: "NONE" },
+        )}
+      />,
+    );
+    await screen.findByRole("table");
+    expect(
+      screen.queryByRole("combobox", { name: "Filtrar por categoría" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "Filtrar por sector" }),
+    ).toBeInTheDocument();
+    expect(api.categories.list).not.toHaveBeenCalled();
+  });
+
   it("lets employees only view the sheets", async () => {
     vi.spyOn(api.products, "list").mockResolvedValue(pageOf([superflow]));
     render(<ProductsView actor={employee} />);
@@ -450,7 +553,7 @@ describe("ProductsView", () => {
   describe("status and information", () => {
     const inactive: Product = { ...carboxite, isActive: false };
 
-    async function pick(actor: User, label: string, item: string) {
+    async function pick(actor: SessionUser, label: string, item: string) {
       render(<ProductsView actor={actor} />);
       await screen.findByRole("table");
       await userEvent.click(
@@ -460,9 +563,12 @@ describe("ProductsView", () => {
     }
 
     it.each([
-      [master, ["Editar", "Información", "Dar de baja", "Ver ficha"]],
-      [admin, ["Editar", "Información", "Dar de baja", "Ver ficha"]],
-      [employee, ["Información", "Ver ficha"]],
+      [master, ["Editar", "Ver ficha", "Información", "Dar de baja"]],
+      [admin, ["Editar", "Ver ficha", "Información", "Dar de baja"]],
+      [employee, ["Ver ficha", "Información"]],
+      // FULL in Productos is what counts, not the role nor other sections.
+      [productEditor, ["Editar", "Ver ficha", "Información", "Dar de baja"]],
+      [productReader, ["Ver ficha", "Información"]],
     ])("offers the row actions by role (%o)", async (actor, items) => {
       vi.spyOn(api.products, "list").mockResolvedValue(pageOf([superflow]));
       render(<ProductsView actor={actor} />);
@@ -616,19 +722,65 @@ describe("SheetView", () => {
     ]);
   });
 
+  it.each([
+    [productEditor, true],
+    [productReader, false],
+  ])("offers the sheet changes with FULL in Productos (%o)", async (actor, shown) => {
+    render(<SheetView actor={actor} productId={2} />);
+    await screen.findByRole("heading", { name: "SUPERFLOW 80 FM" });
+    const count = shown ? 1 : 0;
+    expect(screen.queryAllByRole("button", { name: "Nueva revisión" })).toHaveLength(count);
+    expect(screen.queryAllByRole("link", { name: "Editar ficha" })).toHaveLength(count);
+    expect(screen.queryAllByRole("button", { name: "Editar clasificación" })).toHaveLength(count);
+  });
+
+  it.each<[Partial<PermissionMap>, string[]]>([
+    [{}, ["Editar datos", "Editar ficha", "Nueva revisión", "Editar clasificación"]],
+    // "Editar clasificación" reads the tag dimensions.
+    [{ TAGS: "NONE" }, ["Editar datos", "Editar ficha", "Nueva revisión"]],
+    // The sheet editor, which "Nueva revisión" opens, reads the attributes.
+    [{ ATTRIBUTES: "NONE" }, ["Editar datos", "Editar clasificación"]],
+    // "Editar datos" reads the categories; so does the sheet editor.
+    [{ CATEGORIES: "NONE" }, ["Editar clasificación"]],
+  ])("offers only the sheet changes whose lists can be read (%o)", async (levels, shown) => {
+    render(
+      <SheetView
+        actor={sessionUser(
+          { id: 6, username: "writer", role: "EMPLOYEE" },
+          { PRODUCTS: "FULL", ...levels },
+        )}
+        productId={2}
+      />,
+    );
+    await screen.findByRole("heading", { name: "SUPERFLOW 80 FM" });
+    const offered = [
+      ["button", "Editar datos"],
+      ["link", "Editar ficha"],
+      ["button", "Nueva revisión"],
+      ["button", "Editar clasificación"],
+    ]
+      .filter(([role, name]) => screen.queryByRole(role, { name }) !== null)
+      .map(([, name]) => name);
+    expect(offered).toEqual(shown);
+  });
+
   it("lays out the sheet like the printed one", async () => {
     render(<SheetView actor={employee} productId={2} />);
     expect(await screen.findByRole("heading", { name: "SUPERFLOW 80 FM" })).toBeInTheDocument();
     expect(screen.getByText("Vigente")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Al₂O₃" })).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "> 80" })).toBeInTheDocument();
-    expect(screen.getByText("-0.2 % @ 5 hs, 1665 ºC")).toBeInTheDocument();
+    // Number and unit are separate spans; the term's value reads as a whole.
+    const shown = (term: string) => screen.getByText(term).nextElementSibling;
+    expect(shown("Variación lineal permanente")).toHaveTextContent(
+      "-0.2 % @ 5 hs, 1665 ºC",
+    );
     const series = screen.getByRole("table", {
       name: "Módulo resistencia a la compresión en frío",
     });
-    expect(within(series).getByRole("columnheader", { name: "@816 ºC" })).toBeInTheDocument();
+    expect(within(series).getByRole("columnheader", { name: "@816 °C" })).toBeInTheDocument();
     expect(within(series).getByRole("cell", { name: "> 60" })).toBeInTheDocument();
-    expect(screen.getByText("0 - 6 mm")).toBeInTheDocument();
+    expect(shown("Granulometría")).toHaveTextContent("0 - 6 mm");
     expect(screen.getByText(/no deben considerarse como especificados/)).toBeInTheDocument();
     // Employees only read.
     expect(screen.queryByRole("button", { name: "Nueva revisión" })).not.toBeInTheDocument();
@@ -650,17 +802,18 @@ describe("SheetView", () => {
     expect(screen.getByText("Histórica")).toBeInTheDocument();
   });
 
-  it("creates a revision as a copy and opens its editor", async () => {
-    const create = vi.spyOn(api.products, "newRevision").mockResolvedValue(revision(3, []));
+  it("opens the new revision as an unsaved draft, without calling the API", async () => {
+    const writes = (["newRevision", "saveRevision", "create", "update"] as const).map(
+      (method) => vi.spyOn(api.products, method),
+    );
     render(<SheetView actor={master} productId={2} />);
     await userEvent.click(await screen.findByRole("button", { name: "Nueva revisión" }));
     const number = await screen.findByRole("textbox", { name: "Número de revisión" });
     expect(number).toHaveValue("3");
     await userEvent.clear(number);
     await userEvent.type(number, "2");
-    await userEvent.click(screen.getByRole("button", { name: "Crear revisión" }));
+    await userEvent.click(screen.getByRole("button", { name: "Continuar" }));
     expect(await screen.findByText("El número debe ser mayor que 2.")).toBeInTheDocument();
-    expect(create).not.toHaveBeenCalled();
 
     await userEvent.clear(number);
     await userEvent.type(number, "3");
@@ -669,41 +822,127 @@ describe("SheetView", () => {
     expect(detailBox).toHaveAttribute("maxlength", "1000");
     // Required: blank text is not a reason.
     await userEvent.type(detailBox, "   ");
-    await userEvent.click(screen.getByRole("button", { name: "Crear revisión" }));
+    await userEvent.click(screen.getByRole("button", { name: "Continuar" }));
     expect(
       await screen.findByText("Indique el motivo de la nueva revisión."),
     ).toBeInTheDocument();
     expect(detailBox).toHaveAttribute("aria-invalid", "true");
-    expect(create).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
 
     await userEvent.clear(detailBox);
     await userEvent.type(detailBox, "  Cambio de proveedor.  ");
     expect(screen.getByText("24/1000")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Crear revisión" }));
-    await waitFor(() =>
-      expect(router.push).toHaveBeenCalledWith("/catalogo/productos/2/editar"),
-    );
-    expect(create).toHaveBeenCalledWith(2, {
-      number: 3,
-      date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
-      detail: "Cambio de proveedor.",
+    await userEvent.click(screen.getByRole("button", { name: "Continuar" }));
+    await waitFor(() => expect(router.push).toHaveBeenCalledTimes(1));
+    const url = new URL(String(router.push.mock.calls[0]?.[0]), "http://localhost");
+    expect(url.pathname).toBe("/catalogo/productos/2/editar");
+    expect(url.searchParams.get("nueva")).toBe("3");
+    expect(url.searchParams.get("fecha")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(url.searchParams.get("detalle")).toBe("Cambio de proveedor.");
+    // Nothing exists on the server until the draft is saved.
+    for (const write of writes) expect(write).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  describe("new revision from a historic one", () => {
+    const action = "Usar como base";
+
+    beforeEach(() => {
+      vi.spyOn(api.products, "revision").mockResolvedValue(
+        revision(1, [value(descripcion, 0, { text: "Texto de la Rev.1" })]),
+      );
+    });
+
+    async function viewRevision1() {
+      const select = await screen.findByRole("combobox", { name: "Revisión" });
+      await screen.findByRole("option", { name: "Rev.1 · 11/05/2021" });
+      await userEvent.selectOptions(select, "Rev.1 · 11/05/2021");
+      await screen.findByText("Texto de la Rev.1");
+    }
+
+    it("is offered only on a historic revision", async () => {
+      render(<SheetView actor={productEditor} productId={2} />);
+      await screen.findByRole("heading", { name: "SUPERFLOW 80 FM" });
+      expect(screen.queryByRole("button", { name: action })).not.toBeInTheDocument();
+      await viewRevision1();
+      expect(screen.getByRole("button", { name: action })).toBeInTheDocument();
+    });
+
+    it.each<[string, SessionUser]>([
+      ["reads products only", productReader],
+      ["cannot read the attributes", sessionUser(
+        { id: 6, username: "writer", role: "EMPLOYEE" },
+        { PRODUCTS: "FULL", ATTRIBUTES: "NONE" },
+      )],
+    ])("is not offered to a user who %s", async (_label, actor) => {
+      render(<SheetView actor={actor} productId={2} />);
+      await viewRevision1();
+      expect(screen.queryByRole("button", { name: "Nueva revisión" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: action })).not.toBeInTheDocument();
+    });
+
+    it("pre-fills the dialog and opens a draft of the copy without calling the API", async () => {
+      const writes = (["newRevision", "saveRevision", "create", "update"] as const).map(
+        (method) => vi.spyOn(api.products, method),
+      );
+      render(<SheetView actor={master} productId={2} />);
+      await viewRevision1();
+      await userEvent.click(screen.getByRole("button", { name: action }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Nueva revisión a partir de la Rev.1",
+      });
+      expect(dialog).toHaveAccessibleDescription(
+        "Parte de una copia de la Rev.1. Se crea recién al guardar la ficha.",
+      );
+      expect(within(dialog).getByRole("textbox", { name: "Número de revisión" })).toHaveValue("3");
+      expect(within(dialog).getByLabelText("Fecha")).toHaveValue(today());
+      const detailBox = within(dialog).getByRole("textbox", { name: "Detalle *" });
+      expect(detailBox).toHaveValue("Basada en la Rev.1");
+      // Still required once the suggestion is erased.
+      await userEvent.clear(detailBox);
+      await userEvent.click(within(dialog).getByRole("button", { name: "Continuar" }));
+      expect(
+        await screen.findByText("Indique el motivo de la nueva revisión."),
+      ).toBeInTheDocument();
+      await userEvent.type(detailBox, "Vuelve la fórmula anterior.");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Continuar" }));
+      await waitFor(() => expect(router.push).toHaveBeenCalledTimes(1));
+      const url = new URL(String(router.push.mock.calls[0]?.[0]), "http://localhost");
+      expect(url.pathname).toBe("/catalogo/productos/2/editar");
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        nueva: "3",
+        fecha: today(),
+        detalle: "Vuelve la fórmula anterior.",
+        base: "1",
+      });
+      for (const write of writes) expect(write).not.toHaveBeenCalled();
+    });
+
+    it("cancels the dialog without calling the API", async () => {
+      const writes = (["newRevision", "saveRevision", "create", "update"] as const).map(
+        (method) => vi.spyOn(api.products, method),
+      );
+      render(<SheetView actor={master} productId={2} />);
+      await viewRevision1();
+      await userEvent.click(screen.getByRole("button", { name: action }));
+      const dialog = await screen.findByRole("dialog");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(router.push).not.toHaveBeenCalled();
+      for (const write of writes) expect(write).not.toHaveBeenCalled();
     });
   });
 
-  it("shows the server error on the detail", async () => {
-    vi.spyOn(api.products, "newRevision").mockRejectedValue(
-      new ApiError(400, "Indique el motivo de la nueva revisión.", "detail"),
-    );
+  it("rejects a revision number the API would not accept", async () => {
     render(<SheetView actor={master} productId={2} />);
     await userEvent.click(await screen.findByRole("button", { name: "Nueva revisión" }));
-    const detailBox = await screen.findByRole("textbox", { name: "Detalle *" });
-    await userEvent.type(detailBox, "x");
-    await userEvent.click(screen.getByRole("button", { name: "Crear revisión" }));
-    expect(
-      await screen.findByText("Indique el motivo de la nueva revisión."),
-    ).toBeInTheDocument();
-    expect(detailBox).toHaveAttribute("aria-invalid", "true");
-    expect(screen.queryByText("No se pudo crear la revisión")).not.toBeInTheDocument();
+    const number = await screen.findByRole("textbox", { name: "Número de revisión" });
+    await userEvent.clear(number);
+    await userEvent.type(number, "10000");
+    await userEvent.type(screen.getByRole("textbox", { name: "Detalle *" }), "x");
+    await userEvent.click(screen.getByRole("button", { name: "Continuar" }));
+    expect(await screen.findByText("El número no puede superar 9999.")).toBeInTheDocument();
+    expect(router.push).not.toHaveBeenCalled();
   });
 
   it("shows the detail and audit of the selected revision", async () => {
@@ -795,6 +1034,267 @@ describe("SheetEditor", () => {
         { attributeId: 6, text: "0 - 6" },
       ],
       detail: null,
+    });
+  });
+
+  describe("new revision draft", () => {
+    const draft = { number: 3, date: "2026-12-07", detail: "Cambio de proveedor." };
+
+    async function openDraft() {
+      render(<SheetEditor mode="edit" productId={2} draft={draft} />);
+      return screen.findByRole("textbox", { name: "Descripción *" });
+    }
+
+    it("starts from a copy of the current revision and says it is not saved", async () => {
+      const description = await openDraft();
+      expect(
+        screen.getByRole("heading", { name: "Nueva revisión · Rev.3 (sin guardar)" }),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Copia de la Rev.2, todavía sin guardar")).toBeInTheDocument();
+      expect(description).toHaveValue("Hormigón refractario");
+      expect(screen.getByRole("combobox", { name: "Liga" })).toHaveValue("20");
+      expect(screen.getByRole("textbox", { name: "Número de revisión *" })).toHaveValue("3");
+      expect(screen.getByLabelText("Fecha de la revisión *")).toHaveValue("2026-12-07");
+      expect(screen.getByRole("textbox", { name: "Detalle *" })).toHaveValue(
+        "Cambio de proveedor.",
+      );
+    });
+
+    it("cancels without calling the API", async () => {
+      const writes = (["newRevision", "saveRevision", "create", "update"] as const).map(
+        (method) => vi.spyOn(api.products, method),
+      );
+      await openDraft();
+      const cancel = screen.getByRole("link", { name: "Cancelar" });
+      expect(cancel).toHaveAttribute("href", "/catalogo/productos/2");
+      // jsdom cannot load another document; the click is what matters.
+      cancel.addEventListener("click", (event) => event.preventDefault());
+      await userEvent.click(cancel);
+      for (const write of writes) expect(write).not.toHaveBeenCalled();
+    });
+
+    it("creates the revision with its values only on save", async () => {
+      const save = vi.spyOn(api.products, "saveRevision");
+      const create = vi.spyOn(api.products, "newRevision").mockResolvedValue(revision(3, []));
+      const description = await openDraft();
+      await userEvent.clear(description);
+      await userEvent.type(description, "Hormigón nuevo");
+      await userEvent.click(screen.getByRole("button", { name: "Guardar" }));
+      await waitFor(() =>
+        expect(router.replace).toHaveBeenCalledWith("/catalogo/productos/2"),
+      );
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create).toHaveBeenCalledWith(2, {
+        number: 3,
+        date: "2026-12-07",
+        detail: "Cambio de proveedor.",
+        values: [
+          { attributeId: 1, text: "Hormigón nuevo" },
+          { attributeId: 2, optionId: 20 },
+          { attributeId: 3, text: "> 80" },
+          { attributeId: 4, text: "-0.2", condition: "5 hs, 1665 ºC" },
+          {
+            attributeId: 5,
+            points: [
+              { temperature: 110, text: "> 60" },
+              { temperature: 816, text: "> 70" },
+            ],
+          },
+          { attributeId: 6, text: "0 - 6" },
+        ],
+      });
+      expect(save).not.toHaveBeenCalled();
+      expect(toast.success).toHaveBeenCalledWith("Revisión 3 creada.");
+    });
+
+    it("requires the detail and a number above the current revision", async () => {
+      const create = vi.spyOn(api.products, "newRevision");
+      await openDraft();
+      const number = screen.getByRole("textbox", { name: "Número de revisión *" });
+      await userEvent.clear(number);
+      await userEvent.type(number, "2");
+      await userEvent.clear(screen.getByRole("textbox", { name: "Detalle *" }));
+      await userEvent.click(screen.getByRole("button", { name: "Guardar" }));
+      expect(
+        await screen.findByText("El número debe ser mayor que 2 y no superar 9999."),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Indique el motivo de la nueva revisión.")).toBeInTheDocument();
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("shows a server error on the number in the editor", async () => {
+      vi.spyOn(api.products, "newRevision").mockRejectedValue(
+        new ApiError(
+          400,
+          "El número debe ser mayor que el de la revisión vigente (Rev. 3).",
+          "number",
+        ),
+      );
+      await openDraft();
+      await userEvent.click(screen.getByRole("button", { name: "Guardar" }));
+      expect(
+        await screen.findByText(
+          "El número debe ser mayor que el de la revisión vigente (Rev. 3).",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("textbox", { name: "Número de revisión *" })).toHaveAttribute(
+        "aria-invalid",
+        "true",
+      );
+      expect(router.replace).not.toHaveBeenCalled();
+      expect(router.push).not.toHaveBeenCalled();
+    });
+
+    it("shows a server error that is not about a field", async () => {
+      vi.spyOn(api.products, "newRevision").mockRejectedValue(
+        new ApiError(409, "Ya existe la revisión 3.", "other"),
+      );
+      await openDraft();
+      await userEvent.click(screen.getByRole("button", { name: "Guardar" }));
+      expect(await screen.findByText("Ya existe la revisión 3.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Recargar" })).toBeInTheDocument();
+    });
+
+    describe("copying a historic revision", () => {
+      const restore = { ...draft, detail: "Basada en la Rev.1", base: 1 };
+      const permeabilidad = attribute(50, "Permeabilidad", "PHYSICAL_PROPERTIES", "NUMBER", "cdarcy");
+      const rev1 = revision(1, [
+        value(descripcion, 0, { text: "Hormigón de la Rev.1" }),
+        value(liga, 1, { option: { id: 21, value: "cerámica" } }),
+        value(al2o3, 2, { text: "> 70" }),
+      ]);
+
+      async function openCopy(base: Revision = rev1) {
+        const load = vi.spyOn(api.products, "revision").mockResolvedValue(base);
+        render(<SheetEditor mode="edit" productId={2} draft={restore} />);
+        const description = await screen.findByRole("textbox", { name: "Descripción *" });
+        expect(load).toHaveBeenCalledWith(2, 1, expect.any(AbortSignal));
+        return description;
+      }
+
+      it("loads that revision's values and says it is an unsaved copy", async () => {
+        const description = await openCopy();
+        expect(screen.getByText("Copia de la Rev.1, todavía sin guardar")).toBeInTheDocument();
+        expect(screen.getByText(/la Rev\.2 queda como histórica y la Rev\.1 no cambia\./)).toBeInTheDocument();
+        expect(description).toHaveValue("Hormigón de la Rev.1");
+        expect(screen.getByRole("combobox", { name: "Liga" })).toHaveValue("21");
+        expect(screen.getByRole("textbox", { name: "Al₂O₃ (%)" })).toHaveValue("> 70");
+        // Values the copied revision did not have start empty.
+        expect(screen.getByRole("textbox", { name: /^Granulometría/ })).toHaveValue("");
+        expect(screen.getByRole("textbox", { name: "Número de revisión *" })).toHaveValue("3");
+      });
+
+      it("creates one revision with the copied values on save", async () => {
+        const save = vi.spyOn(api.products, "saveRevision");
+        const create = vi.spyOn(api.products, "newRevision").mockResolvedValue(revision(3, []));
+        await openCopy();
+        await userEvent.click(screen.getByRole("button", { name: "Guardar" }));
+        await waitFor(() =>
+          expect(router.replace).toHaveBeenCalledWith("/catalogo/productos/2"),
+        );
+        expect(create).toHaveBeenCalledTimes(1);
+        expect(create).toHaveBeenCalledWith(2, {
+          number: 3,
+          date: "2026-12-07",
+          detail: "Basada en la Rev.1",
+          values: [
+            { attributeId: 1, text: "Hormigón de la Rev.1" },
+            { attributeId: 2, optionId: 21 },
+            { attributeId: 3, text: "> 70" },
+          ],
+        });
+        expect(save).not.toHaveBeenCalled();
+      });
+
+      it("cancels without calling the API", async () => {
+        const writes = (["newRevision", "saveRevision", "create", "update"] as const).map(
+          (method) => vi.spyOn(api.products, method),
+        );
+        await openCopy();
+        const cancel = screen.getByRole("link", { name: "Cancelar" });
+        expect(cancel).toHaveAttribute("href", "/catalogo/productos/2");
+        cancel.addEventListener("click", (event) => event.preventDefault());
+        await userEvent.click(cancel);
+        for (const write of writes) expect(write).not.toHaveBeenCalled();
+      });
+
+      it("sends a revision the product does not have back to the product", async () => {
+        vi.spyOn(api.products, "revision").mockRejectedValue(
+          new ApiError(404, "La revisión no existe."),
+        );
+        const create = vi.spyOn(api.products, "newRevision");
+        render(<SheetEditor mode="edit" productId={2} draft={restore} />);
+        await waitFor(() =>
+          expect(router.replace).toHaveBeenCalledWith("/catalogo/productos/2"),
+        );
+        expect(screen.queryByRole("button", { name: "Guardar" })).not.toBeInTheDocument();
+        expect(create).not.toHaveBeenCalled();
+      });
+
+      it("offers to retry when the revision cannot be loaded", async () => {
+        const load = vi
+          .spyOn(api.products, "revision")
+          .mockRejectedValueOnce(new ApiError(503, "Sin conexión."))
+          .mockResolvedValue(rev1);
+        render(<SheetEditor mode="edit" productId={2} draft={restore} />);
+        expect(await screen.findByText("No se pudo cargar la revisión")).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+        expect(await screen.findByRole("textbox", { name: "Descripción *" })).toHaveValue(
+          "Hormigón de la Rev.1",
+        );
+        expect(load).toHaveBeenCalledTimes(2);
+        expect(router.replace).not.toHaveBeenCalled();
+      });
+
+      it("marks every deactivated option before sending", async () => {
+        vi.spyOn(api.attributes, "list").mockResolvedValue(
+          pageOf([
+            {
+              ...ligaAttribute,
+              options: [
+                { id: 20, value: "hidráulica", position: 0, isActive: true },
+                { id: 21, value: "cerámica", position: 1, isActive: false },
+              ],
+            },
+          ]),
+        );
+        const create = vi.spyOn(api.products, "newRevision").mockResolvedValue(revision(3, []));
+        await openCopy();
+        const ligaSelect = screen.getByRole("combobox", { name: "Liga" });
+        expect(ligaSelect).toHaveValue("21");
+        expect(screen.getByText("La opción seleccionada está inactiva; elija otra.")).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("button", { name: "Guardar" }));
+        expect(
+          await screen.findByText(
+            "La opción seleccionada está inactiva; elija otra o deje el campo sin valor.",
+          ),
+        ).toBeInTheDocument();
+        expect(ligaSelect).toHaveAttribute("aria-invalid", "true");
+        expect(create).not.toHaveBeenCalled();
+
+        await userEvent.selectOptions(ligaSelect, "hidráulica");
+        await userEvent.click(screen.getByRole("button", { name: "Guardar" }));
+        await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+        expect(create.mock.lastCall?.[1].values).toContainEqual({ attributeId: 2, optionId: 20 });
+      });
+
+      it("asks before leaving out values that are no longer in the template", async () => {
+        const create = vi.spyOn(api.products, "newRevision").mockResolvedValue(revision(3, []));
+        await openCopy({
+          ...rev1,
+          values: [...rev1.values, value(permeabilidad, null, { text: "75" })],
+        });
+        expect(screen.getByText(/Permeabilidad: estos valores no forman parte/)).toHaveTextContent(
+          /no se copiarán a la Rev\.3 al guardar/,
+        );
+        await userEvent.click(screen.getByRole("button", { name: "Guardar" }));
+        expect(create).not.toHaveBeenCalled();
+        await userEvent.click(await screen.findByRole("button", { name: "Quitar y guardar" }));
+        await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+        expect(
+          create.mock.lastCall?.[1].values.some((item) => item.attributeId === 50),
+        ).toBe(false);
+      });
     });
   });
 
@@ -1037,7 +1537,7 @@ describe("review fixes", () => {
       buildValues(rows, {
         5: { ...empty, points: [{ key: 1, temperature: "6000", text: "71" }] },
       }),
-    ).toEqual({ errors: { "values.5": "La temperatura debe estar entre -273 y 5000 ºC." } });
+    ).toEqual({ errors: { "values.5": "La temperatura debe estar entre -273 y 5000 °C." } });
   });
 });
 
@@ -1191,10 +1691,34 @@ describe("SheetContent", () => {
     expect(item(long.trim())).toHaveAttribute("data-full-row");
     expect(item(/6 - 10/)).toHaveAttribute("data-full-row");
     expect(item("hidráulica")).not.toHaveAttribute("data-full-row");
-    expect(item("-0.2 %")).not.toHaveAttribute("data-full-row");
+    expect(item("-0.2")).not.toHaveAttribute("data-full-row");
     const series = screen.getByRole("table", {
       name: "Módulo resistencia a la compresión en frío",
     });
     expect(series.closest("[data-full-row]")).not.toBeNull();
+  });
+
+  it("puts temperatures, and only them, on the thermal scale", () => {
+    const cocido = attribute(7, "Cocido a", "HEADER", "NUMBER", "ºC");
+    const maxima = attribute(8, "Temperatura máxima de uso continuo", "PHYSICAL_PROPERTIES", "NUMBER", "ºC");
+    const calor = attribute(9, "Calor específico medio", "PHYSICAL_PROPERTIES", "NUMBER", "cal/g/ºC");
+    render(
+      <SheetContent
+        values={[
+          value(cocido, 0, { text: "1500 - 1600", qualifier: "RANGE", minValue: "1500", maxValue: "1600" }),
+          value(maxima, 1, { text: "1870", qualifier: "EQ", minValue: "1870", maxValue: "1870" }),
+          value(calor, 2, { text: "0.25", qualifier: "EQ", minValue: "0.25", maxValue: "0.25" }),
+        ]}
+      />,
+    );
+    const scales = screen.getAllByRole("img");
+    expect(scales.map((scale) => scale.getAttribute("aria-label"))).toEqual([
+      "Escala térmica: 1500 a 1600 °C",
+      "Escala térmica: 1870 °C de 2000 °C",
+    ]);
+    // The value reads naturally, with the degree sign.
+    expect(screen.getByText("Temperatura máxima de uso continuo").nextElementSibling).toHaveTextContent(
+      /^1870\s°C/,
+    );
   });
 });

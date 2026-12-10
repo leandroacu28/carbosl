@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { PageEyebrow } from "@/components/page-eyebrow";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,13 +16,8 @@ import { AuditInfoDialog } from "@/features/catalog/audit-info-dialog";
 import { useEditor } from "@/features/catalog/use-editor";
 import { useSessionExpired } from "@/hooks/use-session-expired";
 import { api, ApiError, UNAVAILABLE_MESSAGE } from "@/lib/api/client";
-import type {
-  ListUsersParams,
-  ManagedUser,
-  Role,
-  User,
-} from "@/lib/api/types";
-import { isSelf } from "./permissions";
+import type { ListUsersParams, ManagedUser, Role } from "@/lib/api/types";
+import { canManageUsers, isSelf, type UserActor } from "./permissions";
 import { useUsers } from "./use-users";
 import { UserFormDialog } from "./user-form-dialog";
 import { UsersTable } from "./users-table";
@@ -38,7 +34,7 @@ interface Editor {
   user: ManagedUser | null;
 }
 
-export function UsersView({ actor }: { actor: User }) {
+export function UsersView({ actor }: { actor: UserActor }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ListUsersParams>({
@@ -107,7 +103,10 @@ export function UsersView({ actor }: { actor: User }) {
 
   function restoreFocus() {
     const trigger = triggerRef.current;
-    (trigger?.isConnected ? trigger : createButtonRef.current)?.focus();
+    (trigger?.isConnected
+      ? trigger
+      : (createButtonRef.current ?? searchRef.current)
+    )?.focus();
   }
 
   async function setActive(user: ManagedUser, isActive: boolean, undo = true) {
@@ -149,16 +148,21 @@ export function UsersView({ actor }: { actor: User }) {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">Usuarios</h1>
-        <Button
-          ref={createButtonRef}
-          size="lg"
-          onClick={(event) => openEditor(null, event.currentTarget)}
-        >
-          <PlusIcon aria-hidden="true" />
-          Nuevo usuario
-        </Button>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <PageEyebrow section="/configuraciones/usuarios" />
+          <h1 className="text-2xl font-semibold tracking-tight">Usuarios</h1>
+        </div>
+        {canManageUsers(actor) && (
+          <Button
+            ref={createButtonRef}
+            size="lg"
+            onClick={(event) => openEditor(null, event.currentTarget)}
+          >
+            <PlusIcon aria-hidden="true" />
+            Nuevo usuario
+          </Button>
+        )}
       </div>
 
       <div className="mt-4 flex flex-wrap gap-3">
@@ -170,7 +174,7 @@ export function UsersView({ actor }: { actor: User }) {
           <Input
             ref={searchRef}
             type="search"
-            className="h-9 pl-8"
+            className="h-9 bg-card pl-8"
             aria-label="Buscar usuarios"
             placeholder="Nombre, apellido, DNI o usuario"
             autoComplete="off"
@@ -180,7 +184,7 @@ export function UsersView({ actor }: { actor: User }) {
         </div>
         <div className="w-full sm:w-52">
           <NativeSelect
-            className="h-9"
+            className="h-9 bg-card"
             aria-label="Filtrar por rol"
             value={role ?? ""}
             onChange={(event) =>
@@ -198,11 +202,7 @@ export function UsersView({ actor }: { actor: User }) {
           </NativeSelect>
         </div>
         {(query.trim() !== "" || role) && (
-          <Button
-            variant="destructive"
-            className="h-9"
-            onClick={clearFilters}
-          >
+          <Button variant="destructive" className="h-9" onClick={clearFilters}>
             <XIcon aria-hidden="true" />
             Limpiar
           </Button>

@@ -1,6 +1,6 @@
 "use client";
 
-import { SearchIcon } from "lucide-react";
+import { ChevronDownIcon, SearchIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -41,10 +41,17 @@ export function PanelSection({
         if (next && !open) onOpen?.();
         setOpen(next);
       }}
-      className="rounded-lg border p-3"
+      className="group rounded-lg border bg-card shadow-xs transition-colors open:border-primary/30"
     >
-      <summary className="cursor-pointer text-sm font-medium">{summary}</summary>
-      <div className="mt-3">{children}</div>
+      {/* The chevron, not the native triangle, signals it unfolds. */}
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg p-3 text-sm font-medium transition-colors outline-none select-none group-open:rounded-b-none group-open:bg-muted/60 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+        <span>{summary}</span>
+        <ChevronDownIcon
+          aria-hidden="true"
+          className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
+        />
+      </summary>
+      <div className="border-t p-3">{children}</div>
     </details>
   );
 }
@@ -178,7 +185,7 @@ export function FacetGroup({
               />
               <Input
                 type="search"
-                className="h-8 pl-8"
+                className="h-8 bg-card pl-8"
                 placeholder="Buscar…"
                 autoComplete="off"
                 aria-label={`Buscar en ${legend}`}

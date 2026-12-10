@@ -1,5 +1,5 @@
 /** Product name shown across the UI. */
-export const APP_NAME = "Fornax";
+export const APP_NAME = "Termia";
 
 /** Short product category shown under the name. */
 export const APP_KIND = "ERP Industrial";

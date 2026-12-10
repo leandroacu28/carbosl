@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { ListSkeleton, MISSING } from "@/components/list/list-parts";
+import { PageEyebrow } from "@/components/page-eyebrow";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,15 +36,14 @@ import {
 } from "@/components/ui/table";
 import { useResource } from "@/hooks/use-resource";
 import { useSessionExpired } from "@/hooks/use-session-expired";
+import { type Access, can } from "@/lib/access";
 import { api, ApiError, UNAVAILABLE_MESSAGE } from "@/lib/api/client";
 import type {
   AttributeSummary,
   SectorTemplate,
   TemplateRow,
-  User,
 } from "@/lib/api/types";
 import { BLOCK_LABELS, BLOCKS, VALUE_TYPE_LABELS } from "./attribute-labels";
-import { canEditCatalog } from "./permissions";
 
 const CHECKBOX =
   "size-4 shrink-0 accent-primary outline-none focus-visible:ring-3 focus-visible:ring-ring/50";
@@ -60,13 +60,16 @@ function displayOrder(items: TemplateRow[]): TemplateRow[] {
 }
 
 interface SectorTemplateViewProps {
-  actor: User;
+  actor: Access;
   sectorId: number;
 }
 
 /** Technical sheet template of a sector, editable by MASTER and ADMIN. */
-export function SectorTemplateView({ actor, sectorId }: SectorTemplateViewProps) {
-  const canEdit = canEditCatalog(actor.role);
+export function SectorTemplateView({
+  actor,
+  sectorId,
+}: SectorTemplateViewProps) {
+  const canEdit = can(actor, "SECTORS", "FULL");
   const handleSessionExpired = useSessionExpired();
   const loadTemplate = useCallback(
     (signal: AbortSignal) => api.templates.get(sectorId, signal),
@@ -137,7 +140,10 @@ export function SectorTemplateView({ actor, sectorId }: SectorTemplateViewProps)
           <Alert variant="destructive" className="mt-4">
             <AlertTitle>No se pudo cargar la plantilla</AlertTitle>
             <AlertDescription>{template.error.message}</AlertDescription>
-            {!(template.error instanceof ApiError && template.error.status === 404) && (
+            {!(
+              template.error instanceof ApiError &&
+              template.error.status === 404
+            ) && (
               <Button
                 variant="outline"
                 className="mt-2 w-fit text-foreground"
@@ -194,7 +200,12 @@ export function SectorTemplateView({ actor, sectorId }: SectorTemplateViewProps)
   return (
     <>
       <BackLink />
-      <div className="mt-2 flex flex-wrap items-center gap-3">
+      <PageEyebrow
+        section="/catalogo/sectores"
+        details={["Plantilla"]}
+        className="mt-3"
+      />
+      <div className="flex flex-wrap items-center gap-3">
         <h1
           ref={headingRef}
           tabIndex={-1}
@@ -202,7 +213,9 @@ export function SectorTemplateView({ actor, sectorId }: SectorTemplateViewProps)
         >
           Plantilla de {sector.name}
         </h1>
-        {!sector.isActive && <Badge variant="destructive">Sector inactivo</Badge>}
+        {!sector.isActive && (
+          <Badge variant="destructive">Sector inactivo</Badge>
+        )}
       </div>
       <p className="mt-1 text-sm text-muted-foreground">
         Atributos de la ficha técnica que comparten los productos del sector.
@@ -246,7 +259,9 @@ export function SectorTemplateView({ actor, sectorId }: SectorTemplateViewProps)
       ) : (
         <div className="mt-4 flex flex-col gap-6" aria-busy={locked}>
           {BLOCKS.map((block) => {
-            const blockRows = rows.filter((row) => row.attribute.block === block);
+            const blockRows = rows.filter(
+              (row) => row.attribute.block === block,
+            );
             if (blockRows.length === 0) return null;
             const headingId = `template-${block}`;
             return (
@@ -343,7 +358,9 @@ export function SectorTemplateView({ actor, sectorId }: SectorTemplateViewProps)
                                   size="icon-sm"
                                   aria-label={`Bajar ${attribute.name}`}
                                   data-move={`${attribute.id}-down`}
-                                  disabled={locked || index === blockRows.length - 1}
+                                  disabled={
+                                    locked || index === blockRows.length - 1
+                                  }
                                   onClick={() => move(row, "down")}
                                 >
                                   <ArrowDownIcon aria-hidden="true" />
@@ -480,7 +497,9 @@ function AddAttributeForm({ available, busy, onAdd }: AddAttributeFormProps) {
         >
           <option value="">{placeholder}</option>
           {BLOCKS.map((block) => {
-            const group = attributes?.filter((attribute) => attribute.block === block);
+            const group = attributes?.filter(
+              (attribute) => attribute.block === block,
+            );
             return group?.length ? (
               <optgroup key={block} label={BLOCK_LABELS[block]}>
                 {group.map((attribute) => (

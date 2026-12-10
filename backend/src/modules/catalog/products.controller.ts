@@ -11,9 +11,9 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { Role } from '@prisma/client';
+import { PermissionSection } from '@prisma/client';
 import type { AuthUser } from '../../common/auth-user';
-import { CurrentUser, Roles } from '../../common/decorators';
+import { CurrentUser, RequireSection } from '../../common/decorators';
 import type { Page } from '../../common/page-query.dto';
 import {
   CreateProductDto,
@@ -32,8 +32,8 @@ import {
 } from './products.service';
 
 /**
- * Products and the revisions of their technical sheets. Every signed-in user
- * can read them; MASTER and ADMIN edit them. Only the current (highest)
+ * Products and the revisions of their technical sheets. Reading needs
+ * READ in PRODUCTS and editing FULL. Only the current (highest)
  * revision can be edited; earlier ones are kept as history.
  */
 @ApiTags('catalog')
@@ -42,19 +42,21 @@ export class ProductsController {
   constructor(private readonly products: ProductsService) {}
 
   @Get()
+  @RequireSection(PermissionSection.PRODUCTS, 'READ')
   @Header('Cache-Control', 'no-store')
   list(@Query() query: ListProductsDto): Promise<Page<ProductSummary>> {
     return this.products.list(query);
   }
 
   @Get(':id')
+  @RequireSection(PermissionSection.PRODUCTS, 'READ')
   @Header('Cache-Control', 'no-store')
   get(@Param('id', ParseIntPipe) id: number): Promise<ProductView> {
     return this.products.get(id);
   }
 
   @Post()
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.PRODUCTS, 'FULL')
   create(
     @CurrentUser() actor: AuthUser,
     @Body() dto: CreateProductDto,
@@ -63,7 +65,7 @@ export class ProductsController {
   }
 
   @Patch(':id')
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.PRODUCTS, 'FULL')
   update(
     @CurrentUser() actor: AuthUser,
     @Param('id', ParseIntPipe) id: number,
@@ -74,7 +76,7 @@ export class ProductsController {
 
   /** Replaces the classification tags of the product. */
   @Put(':id/tags')
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.PRODUCTS, 'FULL')
   setTags(
     @CurrentUser() actor: AuthUser,
     @Param('id', ParseIntPipe) id: number,
@@ -84,6 +86,7 @@ export class ProductsController {
   }
 
   @Get(':id/revisions')
+  @RequireSection(PermissionSection.PRODUCTS, 'READ')
   @Header('Cache-Control', 'no-store')
   listRevisions(
     @Param('id', ParseIntPipe) id: number,
@@ -92,6 +95,7 @@ export class ProductsController {
   }
 
   @Get(':id/revisions/:number')
+  @RequireSection(PermissionSection.PRODUCTS, 'READ')
   @Header('Cache-Control', 'no-store')
   getRevision(
     @Param('id', ParseIntPipe) id: number,
@@ -100,9 +104,12 @@ export class ProductsController {
     return this.products.getRevision(id, number);
   }
 
-  /** Starts a revision as a copy of the current one. */
+  /**
+   * Creates a revision with its values in one step; the current one becomes
+   * history. Nothing is created until the client saves the draft.
+   */
   @Post(':id/revisions')
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.PRODUCTS, 'FULL')
   createRevision(
     @CurrentUser() actor: AuthUser,
     @Param('id', ParseIntPipe) id: number,
@@ -113,7 +120,7 @@ export class ProductsController {
 
   /** Replaces the date and values of the current revision. */
   @Put(':id/revisions/:number')
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.PRODUCTS, 'FULL')
   saveRevision(
     @CurrentUser() actor: AuthUser,
     @Param('id', ParseIntPipe) id: number,

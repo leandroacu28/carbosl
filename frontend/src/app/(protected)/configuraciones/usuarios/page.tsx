@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 
-import { Button } from "@/components/ui/button";
-import { canManageUsers } from "@/features/users/permissions";
+import { Forbidden } from "@/components/forbidden";
 import { UsersView } from "@/features/users/users-view";
+import { can } from "@/lib/access";
 import { getSession } from "@/lib/api/server";
 
 export const metadata: Metadata = { title: "Usuarios" };
@@ -19,18 +18,8 @@ export default async function UsersPage() {
   if (session.status === "unavailable") {
     return null;
   }
-  if (!canManageUsers(session.user.role)) {
-    return (
-      <section className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
-        <h1 className="text-xl font-semibold">No tiene permiso</h1>
-        <p className="text-muted-foreground">
-          Su rol no permite acceder a esta página.
-        </p>
-        <Button size="lg" asChild>
-          <Link href="/dashboard">Ir al inicio</Link>
-        </Button>
-      </section>
-    );
+  if (!can(session.user, "USERS", "READ")) {
+    return <Forbidden />;
   }
   return <UsersView actor={session.user} />;
 }

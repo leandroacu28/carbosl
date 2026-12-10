@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 
+import { Forbidden } from "@/components/forbidden";
 import { SheetView } from "@/features/products/sheet-view";
+import { can } from "@/lib/access";
 import { getSession } from "@/lib/api/server";
 import { parseRouteId } from "@/lib/route-id";
 
@@ -23,6 +25,9 @@ export default async function ProductSheetPage({
   }
   if (session.status === "unavailable") {
     return null;
+  }
+  if (!can(session.user, "PRODUCTS", "READ")) {
+    return <Forbidden />;
   }
   return <SheetView actor={session.user} productId={productId} />;
 }

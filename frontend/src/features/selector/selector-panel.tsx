@@ -3,6 +3,8 @@
 import { RotateCwIcon, SearchIcon, XIcon } from "lucide-react";
 import { useId } from "react";
 
+import { Measure } from "@/components/measure";
+import { type Bounds, ThermalScale } from "@/components/thermal-scale";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,10 +14,12 @@ import { useSectorOptions } from "@/features/catalog/use-sector-options";
 import { formula } from "@/features/products/sheet-format";
 import { useCategoryOptions } from "@/features/products/use-category-options";
 import type { NumericFacet, SelectorFacets } from "@/lib/api/types";
+import { isTemperatureUnit } from "@/lib/units";
 import {
   cleanDraft,
   hasFilters,
   numericErrors,
+  parseBound,
   type NumericDraft,
   type SelectorFilters,
 } from "./selector-filters";
@@ -27,16 +31,27 @@ export function isWorkingTemperature(name: string): boolean {
   return /^temperatura m[aá]xima de uso continuo$/i.test(name.trim());
 }
 
-/** "1700 – 1870 ºC", or one number when every product has the same. */
-export function formatRange(facet: NumericFacet): string {
+/** "1700 – 1870 °C", or one number when every product has the same. */
+function AvailableRange({ facet }: { facet: NumericFacet }) {
   if (facet.min === null || facet.max === null) {
     return "Sin datos";
   }
   const range =
-    facet.min === facet.max
-      ? String(facet.min)
-      : `${facet.min} – ${facet.max}`;
-  return facet.attribute.unit ? `${range} ${facet.attribute.unit}` : range;
+    facet.min === facet.max ? String(facet.min) : `${facet.min} – ${facet.max}`;
+  return <Measure value={range} unit={facet.attribute.unit} />;
+}
+
+/** The typed bounds, when both read as numbers and agree. */
+function typedBounds(draft: NumericDraft): Bounds | undefined {
+  if (Object.keys(numericErrors(draft)).length > 0) return undefined;
+  const min = parseBound(draft.min);
+  const max = parseBound(draft.max);
+  return min.ok && max.ok ? { min: min.value, max: max.value } : undefined;
+}
+
+/** Placeholder taken from the available range; none when there is no data. */
+function example(value: number | null): string | undefined {
+  return value === null ? undefined : `Ej.: ${value}`;
 }
 
 const EMPTY_DRAFT: NumericDraft = { min: "", max: "" };
@@ -72,10 +87,8 @@ export function SelectorPanel({
     <div className="flex flex-col gap-5">
       {total !== null && (
         // On small screens the results are below a long panel.
-        <Button asChild variant="outline" className="h-9 w-fit lg:hidden">
-          <a href="#selector-results">
-            Ver resultados ({total})
-          </a>
+        <Button asChild className="h-9 w-fit lg:hidden">
+          <a href="#selector-results">Ver resultados ({total})</a>
         </Button>
       )}
       <div className="flex flex-col gap-2">
@@ -88,7 +101,7 @@ export function SelectorPanel({
           <Input
             id="selector-search"
             type="search"
-            className="h-9 pl-8"
+            className="h-9 bg-card pl-8"
             placeholder="Nombre o código"
             autoComplete="off"
             maxLength={SEARCH_MAX_LENGTH}
@@ -105,7 +118,7 @@ export function SelectorPanel({
         <Label htmlFor="selector-sector">Sector</Label>
         <NativeSelect
           id="selector-sector"
-          className="h-9"
+          className="h-9 bg-card"
           disabled={sectorOptions.sectors === null}
           value={filters.sectorId ?? ""}
           onChange={(event) => {
@@ -139,7 +152,7 @@ export function SelectorPanel({
         <Label htmlFor="selector-category">Categoría</Label>
         <NativeSelect
           id="selector-category"
-          className="h-9"
+          className="h-9 bg-card"
           disabled={categoryOptions.categories === null}
           value={filters.categoryId ?? ""}
           onChange={(event) => {
@@ -345,12 +358,10 @@ function NumericField({
       }),
       true,
     );
-  const hint = [
-    `Disponible: ${formatRange(facet)}`,
-    facet.missing > 0 ? `${facet.missing} sin dato` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const showScale =
+    isTemperatureUnit(attribute.unit) &&
+    facet.min !== null &&
+    facet.max !== null;
 
   return (
     <fieldset className="flex flex-col gap-2" aria-describedby={`${id}-hint`}>
@@ -364,8 +375,15 @@ function NumericField({
         )}
       </legend>
       <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-        {hint}
+        Disponible: <AvailableRange facet={facet} />
+        {facet.missing > 0 && ` · ${facet.missing} sin dato`}
       </p>
+      {showScale && (
+        <ThermalScale
+          range={{ min: facet.min as number, max: facet.max as number }}
+          selected={typedBounds(draft)}
+        />
+      )}
       <div className="grid grid-cols-2 gap-2">
         {(["min", "max"] as const).map((bound) => (
           <div key={bound} className="flex flex-col gap-1">
@@ -376,10 +394,14 @@ function NumericField({
               id={`${id}-${bound}`}
               inputMode="decimal"
               autoComplete="off"
-              className="h-9"
+              // Italic and muted so the example never reads as a typed value.
+              className="h-9 bg-card placeholder:text-muted-foreground/70 placeholder:italic"
+              placeholder={example(facet[bound])}
               title={`${bound === "min" ? "Mínimo" : "Máximo"} de ${attribute.name}`}
               aria-invalid={errors[bound] ? true : undefined}
-              aria-describedby={errors[bound] ? `${id}-${bound}-error` : undefined}
+              aria-describedby={
+                errors[bound] ? `${id}-${bound}-error` : undefined
+              }
               value={draft[bound]}
               onChange={(event) => update(bound, event.target.value)}
             />

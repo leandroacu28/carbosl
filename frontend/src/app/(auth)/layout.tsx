@@ -1,6 +1,7 @@
 import Image from "next/image";
 
-import { Brand } from "@/components/brand";
+import { TermiaLogo } from "@/components/termia-logo";
+import { THERMAL_SCALE } from "@/components/thermal-scale";
 import loginBackground from "../../../public/login-bg.jpg";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { APP_KIND, APP_TAGLINE } from "@/lib/app-config";
@@ -20,20 +21,43 @@ export default function AuthLayout({
           priority
           placeholder="blur"
           sizes="50vw"
-          className="object-cover saturate-[0.6] contrast-[1.05]"
+          className="object-cover brightness-90 contrast-[1.15] grayscale"
         />
-        {/* Cool slate tint, then darker edges so the brand and tagline stay legible. */}
+        {/* Duotone: graphite shadows, refractory-orange highlights. */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-slate-900/30"
+          className="absolute inset-0 bg-[#1b2026]/45 mix-blend-multiply"
         />
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-b from-slate-950/65 via-transparent to-slate-950/80"
+          className="absolute inset-0 bg-[#ea580c]/50 mix-blend-soft-light"
         />
+        {/* Darker edges so the brand and tagline stay legible. */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-b from-[#12161a]/70 via-transparent to-[#12161a]/85"
+        />
+        {/* Running-bond bricks rising faintly from the bottom edge. */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 bottom-0 h-1/2 brick-pattern [mask-image:linear-gradient(to_top,black,transparent)]"
+        />
+        {/* The thermal scale's steps as the panel's signature edge. */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 bottom-0 flex h-1.5 gap-0.5"
+        >
+          {THERMAL_SCALE.steps.map((color) => (
+            <span
+              key={color}
+              className="flex-1"
+              style={{ backgroundColor: color }}
+            />
+          ))}
+        </div>
         <div className="relative flex h-full flex-col justify-end p-10 text-white">
           <div className="max-w-md space-y-2">
-            <Brand className="mb-4 [&_svg]:size-8 [&_svg]:text-current! [&>span]:text-3xl" />
+            <TermiaLogo className="mb-4 text-5xl" />
             <p className="text-sm font-semibold tracking-[0.2em] text-white/75 uppercase">
               {APP_KIND}
             </p>

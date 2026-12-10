@@ -7,8 +7,9 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 
-/** Matches the VARCHAR(1000) column the API validates against. */
-export const DETAIL_MAX_LENGTH = 1000;
+import { DETAIL_MAX_LENGTH } from "./revision-draft";
+
+export { DETAIL_MAX_LENGTH };
 export const DETAIL_REQUIRED_MESSAGE = "Indique el motivo de la nueva revisión.";
 
 const TEXTAREA =

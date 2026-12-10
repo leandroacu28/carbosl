@@ -14,16 +14,78 @@ enum Role {
 }
 
 model User {
-  id            Int      @id @default(autoincrement())
+  id                  Int      @id @default(autoincrement())
   /// Profile fields are required by the API; only the initial MASTER lacks them.
-  firstName     String?  @db.VarChar(100)
-  lastName      String?  @db.VarChar(100)
+  firstName           String?  @db.VarChar(100)
+  lastName            String?  @db.VarChar(100)
   /// Digits only.
-  dni           String?  @unique @db.VarChar(8)
+  dni                 String?  @unique @db.VarChar(8)
   /// Always stored lowercase.
-  username      String   @unique @db.VarChar(64)
-  passwordHash  String   @db.VarChar(255)
-  role          Role
+  username            String   @unique @db.VarChar(64)
+  passwordHash        String   @db.VarChar(255)
+  role                Role
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  creatorUserId       Int?
+  /// Null until the first edit.
+  updaterUserId       Int?
+  /// Required for EMPLOYEE users; always null for MASTER and ADMIN.
+  permissionProfileId Int?
+
+  creator           User?               @relation("UserCreator", fields: [creatorUserId], references: [id], onDelete: Restrict)
+  updater           User?               @relation("UserUpdater", fields: [updaterUserId], references: [id], onDelete: Restrict)
+  createdUsers      User[]              @relation("UserCreator")
+  updatedUsers      User[]              @relation("UserUpdater")
+  createdSectors    Sector[]            @relation("SectorCreator")
+  updatedSectors    Sector[]            @relation("SectorUpdater")
+  createdCategories Category[]          @relation("CategoryCreator")
+  updatedCategories Category[]          @relation("CategoryUpdater")
+  createdAttributes Attribute[]         @relation("AttributeCreator")
+  updatedAttributes Attribute[]         @relation("AttributeUpdater")
+  createdProducts   Product[]           @relation("ProductCreator")
+  updatedProducts   Product[]           @relation("ProductUpdater")
+  createdRevisions  SheetRevision[]     @relation("SheetRevisionCreator")
+  updatedRevisions  SheetRevision[]     @relation("SheetRevisionUpdater")
+  createdDimensions TagDimension[]      @relation("TagDimensionCreator")
+  updatedDimensions TagDimension[]      @relation("TagDimensionUpdater")
+  createdTags       Tag[]               @relation("TagCreator")
+  updatedTags       Tag[]               @relation("TagUpdater")
+  productTags       ProductTag[]
+  permissionProfile PermissionProfile?  @relation("UserPermissionProfile", fields: [permissionProfileId], references: [id], onDelete: Restrict)
+  createdProfiles   PermissionProfile[] @relation("PermissionProfileCreator")
+  updatedProfiles   PermissionProfile[] @relation("PermissionProfileUpdater")
+
+  @@index([creatorUserId])
+  @@index([updaterUserId])
+  @@index([permissionProfileId])
+}
+
+/// Area of the application that a permission profile grants access to.
+enum PermissionSection {
+  SELECTOR
+  PRODUCTS
+  SECTORS
+  CATEGORIES
+  ATTRIBUTES
+  TAGS
+  USERS
+}
+
+/// NONE: no access; READ: read endpoints only; FULL: what ADMIN can do.
+enum PermissionLevel {
+  NONE
+  READ
+  FULL
+}
+
+/**
+ * Section levels of EMPLOYEE users. MASTER and ADMIN keep their fixed role
+ * rules and have no profile. Deactivated rather than deleted.
+ */
+model PermissionProfile {
+  id            Int      @id @default(autoincrement())
+  name          String   @unique @db.VarChar(100)
   isActive      Boolean  @default(true)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -31,28 +93,24 @@ model User {
   /// Null until the first edit.
   updaterUserId Int?
 
-  creator           User?           @relation("UserCreator", fields: [creatorUserId], references: [id], onDelete: Restrict)
-  updater           User?           @relation("UserUpdater", fields: [updaterUserId], references: [id], onDelete: Restrict)
-  createdUsers      User[]          @relation("UserCreator")
-  updatedUsers      User[]          @relation("UserUpdater")
-  createdSectors    Sector[]        @relation("SectorCreator")
-  updatedSectors    Sector[]        @relation("SectorUpdater")
-  createdCategories Category[]      @relation("CategoryCreator")
-  updatedCategories Category[]      @relation("CategoryUpdater")
-  createdAttributes Attribute[]     @relation("AttributeCreator")
-  updatedAttributes Attribute[]     @relation("AttributeUpdater")
-  createdProducts   Product[]       @relation("ProductCreator")
-  updatedProducts   Product[]       @relation("ProductUpdater")
-  createdRevisions  SheetRevision[] @relation("SheetRevisionCreator")
-  updatedRevisions  SheetRevision[] @relation("SheetRevisionUpdater")
-  createdDimensions TagDimension[]  @relation("TagDimensionCreator")
-  updatedDimensions TagDimension[]  @relation("TagDimensionUpdater")
-  createdTags       Tag[]           @relation("TagCreator")
-  updatedTags       Tag[]           @relation("TagUpdater")
-  productTags       ProductTag[]
+  creator     User?               @relation("PermissionProfileCreator", fields: [creatorUserId], references: [id], onDelete: Restrict)
+  updater     User?               @relation("PermissionProfileUpdater", fields: [updaterUserId], references: [id], onDelete: Restrict)
+  permissions ProfilePermission[]
+  users       User[]              @relation("UserPermissionProfile")
 
   @@index([creatorUserId])
   @@index([updaterUserId])
+}
+
+/// Level of a profile in a section. A missing row means NONE.
+model ProfilePermission {
+  profileId Int
+  section   PermissionSection
+  level     PermissionLevel
+
+  profile PermissionProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@id([profileId, section])
 }
 
 model SystemSetting {
@@ -260,7 +318,7 @@ model SheetValue {
   qualifier   NumericQualifier?
   minValue    Decimal?          @db.Decimal(14, 4)
   maxValue    Decimal?          @db.Decimal(14, 4)
-  /// Test condition as printed, e.g. 5 hs, 1665 ºC.
+  /// Test condition as printed, e.g. 5 hs, 1665 °C.
   condition   String?           @db.VarChar(100)
 
   revision  SheetRevision    @relation(fields: [revisionId], references: [id], onDelete: Cascade)
@@ -273,13 +331,13 @@ model SheetValue {
   @@index([optionId])
 }
 
-/// Measure of a SERIES value at a test temperature, e.g. > 70 @ 816 ºC.
+/// Measure of a SERIES value at a test temperature, e.g. > 70 @ 816 °C.
 model SeriesPoint {
   id           Int              @id @default(autoincrement())
   sheetValueId Int
   /// Order within the series, starting at 1.
   position     Int
-  /// Test temperature in ºC; null for a measure without one.
+  /// Test temperature in °C; null for a measure without one.
   temperature  Int?
   /// As printed, e.g. > 70.
   text         String           @db.VarChar(50)

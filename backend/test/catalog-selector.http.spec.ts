@@ -8,6 +8,7 @@ import { APP_OPTIONS, setupApp } from '../src/app.setup';
 import { parseEnv } from '../src/config/env';
 import { SelectorService } from '../src/modules/catalog/selector.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { LEGACY_EMPLOYEE_PROFILE } from './permission-fixtures';
 
 const PASSWORD = 'correct-password';
 
@@ -29,6 +30,8 @@ describe('Product selector HTTP API', () => {
       role,
       passwordHash,
       isActive: true,
+      permissionProfile:
+        role === Role.EMPLOYEE ? LEGACY_EMPLOYEE_PROFILE : null,
     }));
 
   const prisma = {

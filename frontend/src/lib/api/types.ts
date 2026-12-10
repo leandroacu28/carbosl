@@ -24,6 +24,19 @@ export interface ManagedUser {
   updatedAt: string;
   creator: UserReference | null;
   updater: UserReference | null;
+  /** Only EMPLOYEE users have one; null for MASTER and ADMIN. */
+  permissionProfile: UserPermissionProfile | null;
+}
+
+/** A profile that the signed-in user may give to an employee. */
+export interface AssignableProfile {
+  id: number;
+  name: string;
+}
+
+/** The profile of a user; an inactive one grants nothing. */
+export interface UserPermissionProfile extends AssignableProfile {
+  isActive: boolean;
 }
 
 /** One user with the names of who created it and who last edited it. */
@@ -55,6 +68,11 @@ export interface CreateUserInput {
   username: string;
   password: string;
   role: Role;
+  /**
+   * Required for EMPLOYEE, an active profile; MASTER and ADMIN have none, so
+   * it is omitted for them. Promoting an employee clears it.
+   */
+  permissionProfileId?: number;
   isActive: boolean;
 }
 
@@ -135,10 +153,7 @@ export interface CategoryInput extends SectorInput {
 }
 
 export type AttributeBlock =
-  | "HEADER"
-  | "CHEMICAL_COMPOSITION"
-  | "PHYSICAL_PROPERTIES"
-  | "OTHER";
+  "HEADER" | "CHEMICAL_COMPOSITION" | "PHYSICAL_PROPERTIES" | "OTHER";
 
 export type AttributeValueType = "TEXT" | "OPTION" | "NUMBER" | "SERIES";
 
@@ -220,7 +235,7 @@ export interface NumericBounds {
 
 export interface SeriesPoint extends NumericBounds {
   position: number;
-  /** Test temperature in ºC; null when the value has no temperature. */
+  /** Test temperature in °C; null when the value has no temperature. */
   temperature: number | null;
   text: string;
 }
@@ -231,10 +246,7 @@ export interface SheetValue extends NumericBounds {
   /** Test condition of NUMBER and SERIES values. */
   condition: string | null;
   option: { id: number; value: string } | null;
-  attribute: Pick<
-    Attribute,
-    "id" | "name" | "unit" | "block" | "valueType"
-  >;
+  attribute: Pick<Attribute, "id" | "name" | "unit" | "block" | "valueType">;
   points: SeriesPoint[];
   /** Order in the sector template; null if no longer part of it. */
   position: number | null;
@@ -378,12 +390,17 @@ export interface RevisionInput {
   detail?: string | null;
 }
 
+/**
+ * Creates a revision with its values in one step; the current one becomes
+ * history. Sent only when the user saves the new revision draft.
+ */
 export interface NewRevisionInput {
   number: number;
   /** YYYY-MM-DD. */
   date: string;
   /** Required: why the revision is created. */
   detail: string;
+  values: SheetValueInput[];
 }
 
 export interface CreateProductInput {
@@ -394,9 +411,7 @@ export interface CreateProductInput {
   revision: RevisionInput & { number: number };
 }
 
-export type UpdateProductInput = Partial<
-  Omit<CreateProductInput, "revision">
->;
+export type UpdateProductInput = Partial<Omit<CreateProductInput, "revision">>;
 
 /** Interview data for the product selector; every field is optional. */
 export interface SelectorSearchInput {
@@ -476,4 +491,65 @@ export interface SelectorResult {
   facets: SelectorFacets;
   /** Per numeric filter, products dropped only for lacking a value. */
   excludedForMissingData: { attributeId: number; count: number }[];
+}
+
+/** Sections whose access a permission profile sets, as the API names them. */
+export type PermissionSection =
+  | "SELECTOR"
+  | "PRODUCTS"
+  | "SECTORS"
+  | "CATEGORIES"
+  | "ATTRIBUTES"
+  | "TAGS"
+  | "USERS";
+
+/** NONE: no access; READ: read only; FULL: what ADMIN can do. */
+export type PermissionLevel = "NONE" | "READ" | "FULL";
+
+/** Level of every section; the API requires every key. */
+export type PermissionMap = Record<PermissionSection, PermissionLevel>;
+
+/** The signed-in user, as /auth/me returns it, with its effective levels. */
+export interface SessionUser extends User {
+  permissions: PermissionMap;
+}
+
+export interface PermissionProfile extends Sector {
+  permissions: PermissionMap;
+}
+
+/** One profile with who created it and who last edited it. */
+export interface PermissionProfileDetail extends PermissionProfile {
+  creator: AuditUser | null;
+  /** Null until the first edit. */
+  updater: AuditUser | null;
+}
+
+export type ListPermissionProfilesParams = StatusPageParams;
+
+export interface PermissionProfileInput {
+  name: string;
+  /** The whole matrix; it replaces the stored one. */
+  permissions: PermissionMap;
+  isActive: boolean;
+}
+
+export interface DashboardSummary {
+  products: { active: number; inactive: number };
+  /** Revisions created this calendar month (server time zone). */
+  revisionsThisMonth: number;
+  revisionsLastMonth: number;
+  /** Active sectors, most active products first. */
+  bySector: { sectorId: number; name: string; active: number }[];
+  /** Last revisions created, newest first. */
+  recentRevisions: {
+    productId: number;
+    productName: string;
+    code: string;
+    number: number;
+    /** Date printed on the sheet, YYYY-MM-DD. */
+    date: string;
+    createdAt: string;
+    author: AuditUser | null;
+  }[];
 }

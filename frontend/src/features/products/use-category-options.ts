@@ -17,8 +17,14 @@ export interface CategoryOptions {
   retry: () => void;
 }
 
-/** Categories of a sector, or of every sector when it is omitted. */
-export function useCategoryOptions(sectorId?: number): CategoryOptions {
+/**
+ * Categories of a sector, or of every sector when it is omitted. Nothing is
+ * loaded while `enabled` is false, e.g. for a user who cannot read Categorías.
+ */
+export function useCategoryOptions(
+  sectorId?: number,
+  enabled = true,
+): CategoryOptions {
   const load = useCallback(
     (signal: AbortSignal) =>
       api.categories
@@ -29,7 +35,7 @@ export function useCategoryOptions(sectorId?: number): CategoryOptions {
         .then((page) => page.items),
     [sectorId],
   );
-  const resource = useResource(load);
+  const resource = useResource(enabled ? load : null);
   return {
     // Categories of a previous sector are not options for this one.
     categories:

@@ -9,6 +9,7 @@ import { parseEnv } from '../src/config/env';
 import { AttributesService } from '../src/modules/catalog/attributes.service';
 import { SectorTemplatesService } from '../src/modules/catalog/sector-templates.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { LEGACY_EMPLOYEE_PROFILE } from './permission-fixtures';
 
 const PASSWORD = 'correct-password';
 
@@ -30,6 +31,8 @@ describe('Attributes and sector templates HTTP API', () => {
       role,
       passwordHash,
       isActive: true,
+      permissionProfile:
+        role === Role.EMPLOYEE ? LEGACY_EMPLOYEE_PROFILE : null,
     }));
 
   const prisma = {

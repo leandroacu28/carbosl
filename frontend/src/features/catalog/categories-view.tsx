@@ -8,13 +8,13 @@ import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { usePagedList } from "@/hooks/use-paged-list";
 import { useSessionExpired } from "@/hooks/use-session-expired";
+import { type Access, can } from "@/lib/access";
 import { api, ApiError, UNAVAILABLE_MESSAGE } from "@/lib/api/client";
-import type { Category, ListCategoriesParams, User } from "@/lib/api/types";
+import type { Category, ListCategoriesParams } from "@/lib/api/types";
 import { AuditInfoDialog } from "./audit-info-dialog";
 import { CatalogFormDialog } from "./catalog-form-dialog";
 import { CatalogListShell } from "./catalog-list-shell";
 import { CatalogTable } from "./catalog-table";
-import { canEditCatalog } from "./permissions";
 import { StatusFilter } from "./status-filter";
 import { useEditor } from "./use-editor";
 import { useSectorOptions } from "./use-sector-options";
@@ -34,14 +34,14 @@ const COLUMNS = [
 // Status changes report in the corner opposite the global notifications.
 const STATUS_TOAST_POSITION = "bottom-right";
 
-export function CategoriesView({ actor }: { actor: User }) {
+export function CategoriesView({ actor }: { actor: Access }) {
   const list = usePagedList(INITIAL, api.categories.list);
   const sectorOptions = useSectorOptions();
   const editor = useEditor<Category>();
   // Read-only details; every role can open them.
   const info = useEditor<Category>();
   const searchRef = useRef<HTMLInputElement>(null);
-  const canEdit = canEditCatalog(actor.role);
+  const canEdit = can(actor, "CATEGORIES", "FULL");
   const handleSessionExpired = useSessionExpired();
   const { sectorId, isActive } = list.filter;
 
@@ -98,6 +98,7 @@ export function CategoriesView({ actor }: { actor: User }) {
     <>
       <CatalogListShell
         id="categories"
+        section="/catalogo/categorias"
         title="Categorías"
         nouns={["categoría", "categorías"]}
         list={list}
@@ -119,7 +120,7 @@ export function CategoriesView({ actor }: { actor: User }) {
           <div className="flex w-full flex-wrap gap-2 sm:w-auto">
             <div className="w-full sm:w-64">
               <NativeSelect
-                className="h-9"
+                className="h-9 bg-card"
                 aria-label="Filtrar por sector"
                 disabled={sectorOptions.sectors === null}
                 value={sectorId ?? ""}

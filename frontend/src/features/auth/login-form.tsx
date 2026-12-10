@@ -7,7 +7,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
-import { Brand } from "@/components/brand";
+import { TermiaLogo } from "@/components/termia-logo";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -92,7 +92,7 @@ export function LoginForm({
   return (
     <Card>
       <CardHeader>
-        <Brand className="mb-5 gap-3 [&_svg]:size-8 [&>span]:text-2xl [&>span]:font-bold" />
+        <TermiaLogo className="mb-5 text-3xl" />
         <CardTitle>
           <h1 className="text-xl font-semibold">Iniciar sesión</h1>
         </CardTitle>

@@ -9,12 +9,12 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { usePagedList } from "@/hooks/use-paged-list";
 import { useResource } from "@/hooks/use-resource";
 import { useSessionExpired } from "@/hooks/use-session-expired";
+import { type Access, can } from "@/lib/access";
 import { api, ApiError, UNAVAILABLE_MESSAGE } from "@/lib/api/client";
-import type { ListTagsParams, TagRow, TagSort, User } from "@/lib/api/types";
+import type { ListTagsParams, TagRow, TagSort } from "@/lib/api/types";
 import { AuditInfoDialog } from "./audit-info-dialog";
 import { CatalogListShell } from "./catalog-list-shell";
 import { CatalogTable } from "./catalog-table";
-import { canEditCatalog } from "./permissions";
 import { StatusFilter } from "./status-filter";
 import { type DimensionOptions, TagFormDialog } from "./tag-form-dialog";
 import { useEditor } from "./use-editor";
@@ -46,7 +46,7 @@ const STATUS_TOAST_POSITION = "bottom-right";
  * MASTER and ADMIN create and edit them; the dialog also creates new
  * dimensions.
  */
-export function TagsView({ actor }: { actor: User }) {
+export function TagsView({ actor }: { actor: Access }) {
   const list = usePagedList(INITIAL, api.tags.listRows);
   const loadDimensions = useCallback(
     (signal: AbortSignal) => api.tags.list(true, signal),
@@ -57,7 +57,7 @@ export function TagsView({ actor }: { actor: User }) {
   // Read-only details; every role can open them.
   const info = useEditor<TagRow>();
   const searchRef = useRef<HTMLInputElement>(null);
-  const canEdit = canEditCatalog(actor.role);
+  const canEdit = can(actor, "TAGS", "FULL");
   const handleSessionExpired = useSessionExpired();
   const { dimensionId, isActive, sortBy = "order", sortDir = "asc" } =
     list.filter;
@@ -134,6 +134,7 @@ export function TagsView({ actor }: { actor: User }) {
     <>
       <CatalogListShell
         id="tags"
+        section="/catalogo/etiquetas"
         title="Etiquetas"
         nouns={["etiqueta", "etiquetas"]}
         list={list}
@@ -155,7 +156,7 @@ export function TagsView({ actor }: { actor: User }) {
           <div className="flex w-full flex-wrap gap-2 sm:w-auto">
             <div className="w-full sm:w-56">
               <NativeSelect
-                className="h-9"
+                className="h-9 bg-card"
                 aria-label="Filtrar por dimensión"
                 disabled={dimensions.value === null}
                 value={dimensionId ?? ""}

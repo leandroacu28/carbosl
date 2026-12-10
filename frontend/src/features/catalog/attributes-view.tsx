@@ -6,8 +6,9 @@ import { toast } from "sonner";
 import { NativeSelect } from "@/components/ui/native-select";
 import { usePagedList } from "@/hooks/use-paged-list";
 import { useSessionExpired } from "@/hooks/use-session-expired";
+import { type Access, can } from "@/lib/access";
 import { api, ApiError, UNAVAILABLE_MESSAGE } from "@/lib/api/client";
-import type { Attribute, ListAttributesParams, User } from "@/lib/api/types";
+import type { Attribute, ListAttributesParams } from "@/lib/api/types";
 import { AttributeFormDialog } from "./attribute-form-dialog";
 import {
   BLOCK_LABELS,
@@ -20,7 +21,6 @@ import {
 import { AuditInfoDialog } from "./audit-info-dialog";
 import { CatalogListShell } from "./catalog-list-shell";
 import { CatalogTable } from "./catalog-table";
-import { canEditCatalog } from "./permissions";
 import { StatusFilter } from "./status-filter";
 import { useEditor } from "./use-editor";
 
@@ -59,13 +59,13 @@ const COLUMNS = [
 // Status changes report in the corner opposite the global notifications.
 const STATUS_TOAST_POSITION = "bottom-right";
 
-export function AttributesView({ actor }: { actor: User }) {
+export function AttributesView({ actor }: { actor: Access }) {
   const list = usePagedList(INITIAL, api.attributes.list);
   const editor = useEditor<Attribute>();
   // Read-only details; every role can open them.
   const info = useEditor<Attribute>();
   const searchRef = useRef<HTMLInputElement>(null);
-  const canEdit = canEditCatalog(actor.role);
+  const canEdit = can(actor, "ATTRIBUTES", "FULL");
   const handleSessionExpired = useSessionExpired();
   const { block, valueType, isActive } = list.filter;
 
@@ -125,6 +125,7 @@ export function AttributesView({ actor }: { actor: User }) {
     <>
       <CatalogListShell
         id="attributes"
+        section="/catalogo/atributos"
         title="Atributos"
         nouns={["atributo", "atributos"]}
         list={list}
@@ -146,7 +147,7 @@ export function AttributesView({ actor }: { actor: User }) {
           <div className="flex w-full flex-wrap gap-2 sm:w-auto">
             <div className="w-full sm:w-52">
               <NativeSelect
-                className="h-9"
+                className="h-9 bg-card"
                 aria-label="Filtrar por bloque"
                 value={block ?? ""}
                 onChange={(event) =>
@@ -167,7 +168,7 @@ export function AttributesView({ actor }: { actor: User }) {
             </div>
             <div className="w-full sm:w-52">
               <NativeSelect
-                className="h-9"
+                className="h-9 bg-card"
                 aria-label="Filtrar por tipo"
                 value={valueType ?? ""}
                 onChange={(event) =>

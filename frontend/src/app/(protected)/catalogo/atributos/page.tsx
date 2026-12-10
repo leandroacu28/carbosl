@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
+import { Forbidden } from "@/components/forbidden";
 import { AttributesView } from "@/features/catalog/attributes-view";
+import { can } from "@/lib/access";
 import { getSession } from "@/lib/api/server";
 
 export const metadata: Metadata = { title: "Atributos" };
@@ -15,6 +17,9 @@ export default async function AttributesPage() {
   }
   if (session.status === "unavailable") {
     return null;
+  }
+  if (!can(session.user, "ATTRIBUTES", "READ")) {
+    return <Forbidden />;
   }
   return <AttributesView actor={session.user} />;
 }

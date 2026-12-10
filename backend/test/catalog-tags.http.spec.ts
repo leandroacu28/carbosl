@@ -9,6 +9,7 @@ import { parseEnv } from '../src/config/env';
 import { ProductsService } from '../src/modules/catalog/products.service';
 import { TagsService } from '../src/modules/catalog/tags.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { LEGACY_EMPLOYEE_PROFILE } from './permission-fixtures';
 
 const PASSWORD = 'correct-password';
 
@@ -30,6 +31,8 @@ describe('Classification tags HTTP API', () => {
       role,
       passwordHash,
       isActive: true,
+      permissionProfile:
+        role === Role.EMPLOYEE ? LEGACY_EMPLOYEE_PROFILE : null,
     }));
 
   const prisma = {

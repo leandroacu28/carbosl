@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
+import { Forbidden } from "@/components/forbidden";
 import { CategoriesView } from "@/features/catalog/categories-view";
+import { can } from "@/lib/access";
 import { getSession } from "@/lib/api/server";
 
 export const metadata: Metadata = { title: "Categorías" };
@@ -15,6 +17,9 @@ export default async function CategoriesPage() {
   }
   if (session.status === "unavailable") {
     return null;
+  }
+  if (!can(session.user, "CATEGORIES", "READ")) {
+    return <Forbidden />;
   }
   return <CategoriesView actor={session.user} />;
 }

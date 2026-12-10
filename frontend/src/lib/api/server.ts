@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { cache } from "react";
 
 import { AUTH_COOKIE } from "@/lib/app-config";
-import type { SetupStatus, User } from "./types";
+import type { SessionUser, SetupStatus } from "./types";
 
 const TIMEOUT_MS = 10_000;
 
@@ -18,10 +18,14 @@ function apiFetch(path: string, headers?: HeadersInit): Promise<Response> {
 }
 
 export type Session =
-  | { status: "authenticated"; user: User }
+  | { status: "authenticated"; user: SessionUser }
   | { status: "unauthenticated" }
   /** The API could not answer, so nothing is known about the session. */
   | { status: "unavailable" };
+
+function isPermissionMap(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 /** Validates the session against the API. Memoized per request. */
 export const getSession = cache(async (): Promise<Session> => {
@@ -39,7 +43,13 @@ export const getSession = cache(async (): Promise<Session> => {
     if (!response.ok) {
       return { status: "unavailable" };
     }
-    return { status: "authenticated", user: (await response.json()) as User };
+    const user = (await response.json()) as SessionUser;
+    // An EMPLOYEE is limited by its levels; without them nothing can be
+    // shown safely. The session itself is valid, so this is not a sign-out.
+    if (user.role === "EMPLOYEE" && !isPermissionMap(user.permissions)) {
+      return { status: "unavailable" };
+    }
+    return { status: "authenticated", user };
   } catch {
     return { status: "unavailable" };
   }

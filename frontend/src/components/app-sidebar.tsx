@@ -1,20 +1,15 @@
 "use client";
 
-import {
-  HouseIcon,
-  LayersIcon,
-  ListFilterIcon,
-  PackageIcon,
-  type LucideIcon,
-  SlidersHorizontalIcon,
-  TagIcon,
-  TagsIcon,
-  UsersIcon,
-} from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { Brand } from "@/components/brand";
+import {
+  HOME_ENTRY,
+  isWithin,
+  NAV_GROUPS,
+  type NavEntry,
+} from "@/components/navigation";
+import { TermiaLogo } from "@/components/termia-logo";
 import {
   Sidebar,
   SidebarContent,
@@ -27,23 +22,21 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { canManageUsers } from "@/features/users/permissions";
-import type { User } from "@/lib/api/types";
+import type { SessionUser } from "@/lib/api/types";
 
-interface NavItemProps {
-  href: string;
-  label: string;
-  icon: LucideIcon;
-}
-
-function NavItem({ href, label, icon: Icon }: NavItemProps) {
+function NavItem({ href, label, icon: Icon }: NavEntry) {
   const pathname = usePathname();
   const { setOpenMobile } = useSidebar();
-  const active = pathname === href || pathname.startsWith(`${href}/`);
+  const active = isWithin(pathname, href);
 
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton asChild isActive={active}>
+      <SidebarMenuButton
+        asChild
+        isActive={active}
+        // An orange bar and icon mark the current section.
+        className="relative before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-sidebar-primary before:opacity-0 data-active:before:opacity-100 data-active:[&>svg]:text-sidebar-primary"
+      >
         <Link
           href={href}
           aria-current={active ? "page" : undefined}
@@ -57,84 +50,57 @@ function NavItem({ href, label, icon: Icon }: NavItemProps) {
   );
 }
 
-export function AppSidebar({ user }: { user: User }) {
+function NavGroup({
+  id,
+  title,
+  items,
+}: {
+  id: string;
+  title: string;
+  items: readonly NavEntry[];
+}) {
+  // A heading without links would lead nowhere.
+  if (items.length === 0) return null;
+  return (
+    <SidebarGroup>
+      {/* The default label color is too faint on this background. */}
+      <SidebarGroupLabel id={id} className="text-sidebar-foreground">
+        {title}
+      </SidebarGroupLabel>
+      <SidebarGroupContent>
+        <SidebarMenu aria-labelledby={id}>
+          {items.map((item) => (
+            <NavItem key={item.href} {...item} />
+          ))}
+        </SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  );
+}
+
+export function AppSidebar({ user }: { user: SessionUser }) {
   return (
     <Sidebar className="border-sidebar-border">
       <SidebarHeader className="h-14 justify-center border-b border-sidebar-border px-4">
-        <Brand className="[&_svg]:text-current!" />
+        <TermiaLogo className="text-2xl" />
       </SidebarHeader>
       <SidebarContent>
         <nav aria-label="Principal" className="flex flex-col">
           <SidebarGroup>
             <SidebarGroupContent>
               <SidebarMenu>
-                <NavItem href="/dashboard" label="Inicio" icon={HouseIcon} />
+                <NavItem {...HOME_ENTRY} />
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
-          <SidebarGroup>
-            {/* The default label color is too faint on this background. */}
-            <SidebarGroupLabel
-              id="sidebar-catalog"
-              className="text-sidebar-foreground"
-            >
-              Catálogo
-            </SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu aria-labelledby="sidebar-catalog">
-                <NavItem
-                  href="/catalogo/selector"
-                  label="Selector"
-                  icon={ListFilterIcon}
-                />
-                <NavItem
-                  href="/catalogo/productos"
-                  label="Productos"
-                  icon={PackageIcon}
-                />
-                <NavItem
-                  href="/catalogo/sectores"
-                  label="Sectores"
-                  icon={LayersIcon}
-                />
-                <NavItem
-                  href="/catalogo/categorias"
-                  label="Categorías"
-                  icon={TagsIcon}
-                />
-                <NavItem
-                  href="/catalogo/atributos"
-                  label="Atributos"
-                  icon={SlidersHorizontalIcon}
-                />
-                <NavItem
-                  href="/catalogo/etiquetas"
-                  label="Etiquetas"
-                  icon={TagIcon}
-                />
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-          {canManageUsers(user.role) && (
-            <SidebarGroup>
-              {/* The default label color is too faint on this background. */}
-              <SidebarGroupLabel
-                id="sidebar-settings"
-                className="text-sidebar-foreground"
-              >
-                Configuraciones
-              </SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu aria-labelledby="sidebar-settings">
-                  <NavItem
-                    href="/configuraciones/usuarios"
-                    label="Usuarios"
-                    icon={UsersIcon}
-                  />
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-          )}
+          {NAV_GROUPS.map((group) => (
+            <NavGroup
+              key={group.id}
+              id={`sidebar-${group.id}`}
+              title={group.title}
+              items={group.entries.filter((entry) => entry.visible(user))}
+            />
+          ))}
         </nav>
       </SidebarContent>
     </Sidebar>

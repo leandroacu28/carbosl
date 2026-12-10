@@ -9,10 +9,10 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
-import { toast } from "sonner";
 
 import { ListSkeleton } from "@/components/list/list-parts";
 import { StatusBadge } from "@/components/list/list-parts";
+import { PageEyebrow } from "@/components/page-eyebrow";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,15 +27,16 @@ import {
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
-import { canEditCatalog } from "@/features/catalog/permissions";
+import { LOOKUPS } from "@/features/permission-profiles/sections";
 import { useResource } from "@/hooks/use-resource";
-import { useSessionExpired } from "@/hooks/use-session-expired";
+import { type Access, can, canReadAll } from "@/lib/access";
 import { api, ApiError, UNAVAILABLE_MESSAGE } from "@/lib/api/client";
-import type { Product, RevisionSummary, User } from "@/lib/api/types";
+import type { Product, RevisionSummary } from "@/lib/api/types";
 import { displayName, formatDateTime } from "@/lib/format";
 import { ProductClassification } from "./product-classification";
 import { ProductDialog } from "./product-dialog";
 import { detailError, RevisionDetailField } from "./revision-detail-field";
+import { MAX_REVISION_NUMBER, revisionDraftHref } from "./revision-draft";
 import { SheetContent } from "./sheet-content";
 import { formatDate, today } from "./sheet-format";
 
@@ -44,13 +45,17 @@ function errorMessage(error: unknown): string {
 }
 
 interface SheetViewProps {
-  actor: User;
+  actor: Access;
   productId: number;
 }
 
 /** Technical sheet of a product, with its revision history. */
 export function SheetView({ actor, productId }: SheetViewProps) {
-  const canEdit = canEditCatalog(actor.role);
+  // Writing is FULL in Productos; each form also needs to read its lists.
+  const canWrite = can(actor, "PRODUCTS", "FULL");
+  const canEditData = canWrite && canReadAll(actor, LOOKUPS.productDialog);
+  const canEditSheet = canWrite && canReadAll(actor, LOOKUPS.sheetEditor);
+  const canClassify = canWrite && canReadAll(actor, LOOKUPS.classification);
   const loadProduct = useCallback(
     (signal: AbortSignal) => api.products.get(productId, signal),
     [productId],
@@ -70,9 +75,13 @@ export function SheetView({ actor, productId }: SheetViewProps) {
   );
   const older = useResource(selected === null ? null : loadOlder);
   const [editingProduct, setEditingProduct] = useState(false);
-  const [creatingRevision, setCreatingRevision] = useState(false);
+  /** The new revision dialog, and the revision it copies when not the current one. */
+  const [creatingRevision, setCreatingRevision] = useState<{
+    base?: number;
+  } | null>(null);
   const editButtonRef = useRef<HTMLButtonElement>(null);
   const revisionButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreButtonRef = useRef<HTMLButtonElement>(null);
 
   if (isNotFound(product.error)) {
     return <ProductNotFound />;
@@ -114,8 +123,13 @@ export function SheetView({ actor, productId }: SheetViewProps) {
         </Link>
       </Button>
 
-      <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
+      <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
+          <PageEyebrow
+            section="/catalogo/productos"
+            details={["Ficha"]}
+            className="mb-0"
+          />
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h1 className="text-2xl font-semibold tracking-tight">
               {product.value.name}
@@ -127,17 +141,19 @@ export function SheetView({ actor, productId }: SheetViewProps) {
             {product.value.category.sector.name}
           </p>
         </div>
-        {canEdit && (
+        {(canEditData || (canEditSheet && current)) && (
           <div className="flex flex-wrap gap-2">
-            <Button
-              ref={editButtonRef}
-              variant="outline"
-              onClick={() => setEditingProduct(true)}
-            >
-              <PencilIcon aria-hidden="true" />
-              Editar datos
-            </Button>
-            {current && (
+            {canEditData && (
+              <Button
+                ref={editButtonRef}
+                variant="outline"
+                onClick={() => setEditingProduct(true)}
+              >
+                <PencilIcon aria-hidden="true" />
+                Editar datos
+              </Button>
+            )}
+            {canEditSheet && current && (
               <>
                 <Button asChild variant="outline">
                   <Link href={`/catalogo/productos/${productId}/editar`}>
@@ -147,7 +163,7 @@ export function SheetView({ actor, productId }: SheetViewProps) {
                 </Button>
                 <Button
                   ref={revisionButtonRef}
-                  onClick={() => setCreatingRevision(true)}
+                  onClick={() => setCreatingRevision({})}
                 >
                   <CopyPlusIcon aria-hidden="true" />
                   Nueva revisión
@@ -162,7 +178,7 @@ export function SheetView({ actor, productId }: SheetViewProps) {
       <div className="mt-4 grid items-stretch gap-4 lg:grid-cols-2">
         <ProductClassification
           product={product.value}
-          canEdit={canEdit}
+          canEdit={canClassify}
           onSaved={product.set}
         />
         <section
@@ -180,30 +196,46 @@ export function SheetView({ actor, productId }: SheetViewProps) {
               </Badge>
             )}
           </div>
-          <NativeSelect
-            id="sheet-revision"
-            className="h-9 w-full"
-            disabled={revisions.value === null}
-            value={selected ?? current?.number ?? ""}
-            onChange={(event) => {
-              const number = Number(event.target.value);
-              setSelected(number === current?.number ? null : number);
-            }}
-          >
-            {revisions.value === null ? (
-              <option value={current?.number ?? ""}>
-                {revisions.error
-                  ? "Historial no disponible"
-                  : "Cargando historial…"}
-              </option>
-            ) : (
-              revisions.value.map((revision) => (
-                <option key={revision.number} value={revision.number}>
-                  {revisionLabel(revision)}
-                </option>
-              ))
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-48 flex-1">
+              <NativeSelect
+                id="sheet-revision"
+                className="h-9 w-full"
+                disabled={revisions.value === null}
+                value={selected ?? current?.number ?? ""}
+                onChange={(event) => {
+                  const number = Number(event.target.value);
+                  setSelected(number === current?.number ? null : number);
+                }}
+              >
+                {revisions.value === null ? (
+                  <option value={current?.number ?? ""}>
+                    {revisions.error
+                      ? "Historial no disponible"
+                      : "Cargando historial…"}
+                  </option>
+                ) : (
+                  revisions.value.map((revision) => (
+                    <option key={revision.number} value={revision.number}>
+                      {revisionLabel(revision)}
+                    </option>
+                  ))
+                )}
+              </NativeSelect>
+            </div>
+            {/* Restores an older content as a new revision; history stays. */}
+            {canEditSheet && current && shown && !isCurrent && (
+              <Button
+                ref={restoreButtonRef}
+                className="h-9 shrink-0"
+                title={`Crear una nueva revisión a partir de la Rev.${shown.number}`}
+                onClick={() => setCreatingRevision({ base: shown.number })}
+              >
+                <CopyPlusIcon aria-hidden="true" />
+                Usar como base
+              </Button>
             )}
-          </NativeSelect>
+          </div>
           {revisions.error && (
             <Button
               variant="outline"
@@ -223,7 +255,8 @@ export function SheetView({ actor, productId }: SheetViewProps) {
         </section>
       </div>
 
-      <div className="mt-4 rounded-xl border bg-card p-4">
+      {/* The technical data plate: an orange top edge sets it apart. */}
+      <div className="mt-4 rounded-xl border border-t-2 border-t-primary bg-card p-4">
         {older.error && selected !== null ? (
           <Alert variant="destructive">
             <AlertTitle>No se pudo cargar la revisión</AlertTitle>
@@ -241,7 +274,9 @@ export function SheetView({ actor, productId }: SheetViewProps) {
         ) : current ? (
           <ListSkeleton label="Cargando revisión…" />
         ) : (
-          <p className="text-muted-foreground">El producto no tiene ficha técnica.</p>
+          <p className="text-muted-foreground">
+            El producto no tiene ficha técnica.
+          </p>
         )}
       </div>
 
@@ -261,8 +296,14 @@ export function SheetView({ actor, productId }: SheetViewProps) {
         <NewRevisionDialog
           product={product.value}
           currentNumber={current.number}
-          onClose={() => setCreatingRevision(false)}
-          onRestoreFocus={() => revisionButtonRef.current?.focus()}
+          base={creatingRevision.base}
+          onClose={() => setCreatingRevision(null)}
+          onRestoreFocus={() =>
+            (creatingRevision.base === undefined
+              ? revisionButtonRef
+              : restoreButtonRef
+            ).current?.focus()
+          }
         />
       )}
     </>
@@ -278,9 +319,7 @@ export function ProductNotFound() {
   return (
     <Alert>
       <AlertTitle>El producto no existe</AlertTitle>
-      <AlertDescription>
-        Puede que el enlace sea incorrecto.
-      </AlertDescription>
+      <AlertDescription>Puede que el enlace sea incorrecto.</AlertDescription>
       <Button asChild variant="outline" className="mt-2 w-fit">
         <Link href="/catalogo/productos">Ver productos</Link>
       </Button>
@@ -327,9 +366,6 @@ function RevisionInfo({ revision }: { revision: RevisionSummary }) {
   );
 }
 
-/** Fields of the new revision dialog that show their own error. */
-const DIALOG_FIELDS = new Set(["number", "date", "detail"]);
-
 function revisionLabel(revision: RevisionSummary): string {
   const label = `Rev.${revision.number} · ${formatDate(revision.date)}`;
   return revision.isCurrent ? `${label} (vigente)` : label;
@@ -338,34 +374,50 @@ function revisionLabel(revision: RevisionSummary): string {
 interface NewRevisionDialogProps {
   product: Product;
   currentNumber: number;
+  /** A historic revision to copy instead of the current one. */
+  base?: number;
   onClose: () => void;
   onRestoreFocus: () => void;
 }
 
-/** Starts a revision as a copy of the current one and opens its editor. */
+/**
+ * Asks for the number, date and detail of a new revision and opens the sheet
+ * editor with a copy of the current one, or of `base`. Nothing is created on
+ * the server until the user saves it there.
+ */
 function NewRevisionDialog({
   product,
   currentNumber,
+  base,
   onClose,
   onRestoreFocus,
 }: NewRevisionDialogProps) {
   const router = useRouter();
-  const handleSessionExpired = useSessionExpired();
   const [number, setNumber] = useState(String(currentNumber + 1));
   const [date, setDate] = useState(today());
-  const [detail, setDetail] = useState("");
-  const [error, setError] = useState<{ field?: string; message: string } | null>(
-    null,
+  const [detail, setDetail] = useState(
+    base === undefined ? "" : `Basada en la Rev.${base}`,
   );
-  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<{
+    field: "number" | "date" | "detail";
+    message: string;
+  } | null>(null);
+  const [opening, setOpening] = useState(false);
 
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
+  function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsed = Number(number);
-    if (!/^[0-9]+$/.test(number) || parsed <= currentNumber) {
+    if (
+      !/^[0-9]+$/.test(number) ||
+      parsed <= currentNumber ||
+      parsed > MAX_REVISION_NUMBER
+    ) {
       setError({
         field: "number",
-        message: `El número debe ser mayor que ${currentNumber}.`,
+        message:
+          parsed > MAX_REVISION_NUMBER
+            ? `El número no puede superar ${MAX_REVISION_NUMBER}.`
+            : `El número debe ser mayor que ${currentNumber}.`,
       });
       return;
     }
@@ -378,31 +430,22 @@ function NewRevisionDialog({
       setError({ field: "detail", message: invalidDetail });
       return;
     }
-    setSubmitting(true);
-    try {
-      await api.products.newRevision(product.id, {
+    setOpening(true);
+    router.push(
+      revisionDraftHref(product.id, {
         number: parsed,
         date,
         detail: detail.trim(),
-      });
-    } catch (caught) {
-      setSubmitting(false);
-      if (handleSessionExpired(caught)) return;
-      setError({
-        field: caught instanceof ApiError ? caught.field : undefined,
-        message: errorMessage(caught),
-      });
-      return;
-    }
-    toast.success(`Revisión ${parsed} creada. Corrija los valores que cambiaron.`);
-    router.push(`/catalogo/productos/${product.id}/editar`);
+        ...(base === undefined ? {} : { base }),
+      }),
+    );
   }
 
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !submitting) onClose();
+        if (!open && !opening) onClose();
       }}
     >
       <DialogContent
@@ -414,16 +457,21 @@ function NewRevisionDialog({
         }}
       >
         <DialogHeader className="border-b pr-12">
-          <DialogTitle>Nueva revisión</DialogTitle>
+          <DialogTitle>
+            {base === undefined
+              ? "Nueva revisión"
+              : `Nueva revisión a partir de la Rev.${base}`}
+          </DialogTitle>
           <DialogDescription>
-            La revisión nueva empieza como copia de la Rev.{currentNumber}, que
-            queda guardada como histórica y ya no se podrá modificar.
+            {`Parte de una copia de la Rev.${base ?? currentNumber}. Se crea recién al guardar la ficha.`}
           </DialogDescription>
         </DialogHeader>
         <form noValidate onSubmit={submit} className="flex flex-col">
           <div className="flex flex-col gap-4 p-4">
             <Field data-invalid={error?.field === "number"}>
-              <FieldLabel htmlFor="revision-number">Número de revisión</FieldLabel>
+              <FieldLabel htmlFor="revision-number">
+                Número de revisión
+              </FieldLabel>
               <Input
                 id="revision-number"
                 inputMode="numeric"
@@ -431,7 +479,9 @@ function NewRevisionDialog({
                 aria-invalid={error?.field === "number"}
                 onChange={(event) => setNumber(event.target.value)}
               />
-              {error?.field === "number" && <FieldError>{error.message}</FieldError>}
+              {error?.field === "number" && (
+                <FieldError>{error.message}</FieldError>
+              )}
             </Field>
             <Field data-invalid={error?.field === "date"}>
               <FieldLabel htmlFor="revision-date">Fecha</FieldLabel>
@@ -442,7 +492,9 @@ function NewRevisionDialog({
                 aria-invalid={error?.field === "date"}
                 onChange={(event) => setDate(event.target.value)}
               />
-              {error?.field === "date" && <FieldError>{error.message}</FieldError>}
+              {error?.field === "date" && (
+                <FieldError>{error.message}</FieldError>
+              )}
             </Field>
             <RevisionDetailField
               id="revision-detail"
@@ -452,12 +504,6 @@ function NewRevisionDialog({
               onChange={setDetail}
               error={error?.field === "detail" ? error.message : undefined}
             />
-            {error && !DIALOG_FIELDS.has(error.field ?? "") && (
-              <Alert variant="destructive">
-                <AlertTitle>No se pudo crear la revisión</AlertTitle>
-                <AlertDescription>{error.message}</AlertDescription>
-              </Alert>
-            )}
           </div>
           <DialogFooter className="border-t">
             <div className="flex justify-end gap-2">
@@ -465,13 +511,13 @@ function NewRevisionDialog({
                 type="button"
                 variant="outline"
                 size="lg"
-                disabled={submitting}
+                disabled={opening}
                 onClick={onClose}
               >
                 Cancelar
               </Button>
-              <Button type="submit" size="lg" disabled={submitting}>
-                {submitting ? "Creando…" : "Crear revisión"}
+              <Button type="submit" size="lg" disabled={opening}>
+                {opening ? "Abriendo…" : "Continuar"}
               </Button>
             </div>
           </DialogFooter>

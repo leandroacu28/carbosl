@@ -7,8 +7,8 @@ import type {
   AttributeSummary,
   SectorTemplate,
   TemplateRow,
-  User,
 } from "@/lib/api/types";
+import { admin, employee, sessionUser } from "@/test/session-users";
 import { SectorTemplateView } from "./sector-template-view";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn() }));
@@ -16,8 +16,6 @@ vi.mock("next/navigation", () => ({ useRouter: () => router }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 
-const admin: User = { id: 2, username: "admin", role: "ADMIN" };
-const employee: User = { id: 3, username: "employee", role: "EMPLOYEE" };
 
 const summary = (
   id: number,
@@ -109,6 +107,19 @@ describe("SectorTemplateView", () => {
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(section("Encabezado").getByText("Sí")).toBeInTheDocument();
     expect(api.templates.available).not.toHaveBeenCalled();
+  });
+
+  it("lets an EMPLOYEE with FULL in Sectores edit it", async () => {
+    const editor = sessionUser(
+      { id: 4, username: "editor", role: "EMPLOYEE" },
+      { SECTORS: "FULL" },
+    );
+    render(<SectorTemplateView actor={editor} sectorId={7} />);
+    expect(
+      await screen.findByRole("form", { name: "Agregar atributo" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("checkbox").length).toBeGreaterThan(0);
+    expect(api.templates.available).toHaveBeenCalled();
   });
 
   it("shows a load error with a retry, but no retry for an unknown sector", async () => {

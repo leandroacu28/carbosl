@@ -7,6 +7,7 @@ import { AppModule } from '../src/app.module';
 import { APP_OPTIONS, setupApp } from '../src/app.setup';
 import { parseEnv } from '../src/config/env';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { LEGACY_EMPLOYEE_PROFILE } from './permission-fixtures';
 
 const PASSWORD = 'correct-password';
 
@@ -38,6 +39,8 @@ describe('Catalog HTTP API', () => {
       role,
       passwordHash,
       isActive: true,
+      permissionProfile:
+        role === Role.EMPLOYEE ? LEGACY_EMPLOYEE_PROFILE : null,
     }));
 
   const reference = (id: number | null) => {

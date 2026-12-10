@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
+import { PageEyebrow } from "@/components/page-eyebrow";
+import { DashboardView } from "@/features/dashboard/dashboard-view";
+import { can } from "@/lib/access";
 import { getSession } from "@/lib/api/server";
 
 export const metadata: Metadata = { title: "Inicio" };
@@ -16,23 +19,22 @@ export default async function DashboardPage() {
     return null;
   }
 
+  // The board describes products, so it needs READ there (as the API does).
+  const showsBoard = can(session.user, "PRODUCTS", "READ");
   return (
     <>
+      <PageEyebrow section="/dashboard" />
       <h1 className="text-2xl font-semibold tracking-tight">Inicio</h1>
       <p className="mt-1 text-muted-foreground">
         Bienvenido, {session.user.username}.
       </p>
-      <section
-        aria-labelledby="empty-title"
-        className="mt-6 rounded-xl border border-dashed p-8 text-center sm:p-12"
-      >
-        <h2 id="empty-title" className="font-medium">
-          Aún no hay módulos disponibles
-        </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Los módulos del sistema aparecerán aquí cuando estén habilitados.
+      {showsBoard ? (
+        <DashboardView />
+      ) : (
+        <p className="mt-6 text-sm text-muted-foreground">
+          Use el menú lateral para acceder a las secciones habilitadas.
         </p>
-      </section>
+      )}
     </>
   );
 }

@@ -8,6 +8,7 @@ import { APP_OPTIONS, setupApp } from '../src/app.setup';
 import { parseEnv } from '../src/config/env';
 import { ProductsService } from '../src/modules/catalog/products.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { LEGACY_EMPLOYEE_PROFILE } from './permission-fixtures';
 
 const PASSWORD = 'correct-password';
 
@@ -29,6 +30,8 @@ describe('Products HTTP API', () => {
       role,
       passwordHash,
       isActive: true,
+      permissionProfile:
+        role === Role.EMPLOYEE ? LEGACY_EMPLOYEE_PROFILE : null,
     }));
 
   const prisma = {
@@ -133,7 +136,7 @@ describe('Products HTTP API', () => {
       await http()
         .post('/api/products/1/revisions')
         .set('Cookie', cookie)
-        .send({ number: 2, date: '2026-12-07' })
+        .send({ number: 2, date: '2026-12-07', detail: 'x', values: [] })
         .expect(403);
       await http()
         .put('/api/products/1/revisions/1')
@@ -171,12 +174,22 @@ describe('Products HTTP API', () => {
       await http()
         .post('/api/products/9/revisions')
         .set('Cookie', cookie)
-        .send({ number: 4, date: '2026-12-07', detail: '  Cambio de proveedor.  ' })
+        .send({
+          number: 4,
+          date: '2026-12-07',
+          detail: '  Cambio de proveedor.  ',
+          values: [{ attributeId: 3, text: ' > 80 ', condition: ' 5 hs ' }],
+        })
         .expect(201);
       expect(products.createRevision).toHaveBeenCalledWith(
         expect.objectContaining({ id: 2 }),
         9,
-        { number: 4, date: '2026-12-07', detail: 'Cambio de proveedor.' },
+        {
+          number: 4,
+          date: '2026-12-07',
+          detail: 'Cambio de proveedor.',
+          values: [{ attributeId: 3, text: '> 80', condition: '5 hs' }],
+        },
       );
     });
 
@@ -248,10 +261,15 @@ describe('Products HTTP API', () => {
       ['patch', '/api/products/1', { revision }],
       ['patch', '/api/products/abc', { name: 'X' }],
       ['post', '/api/products/1/revisions', { number: 2 }],
-      ['post', '/api/products/1/revisions', { number: 2, date: '2026-12-07', detail: 'x', values: [] }],
-      ['post', '/api/products/1/revisions', { number: 2, date: '2026-12-07' }],
-      ['post', '/api/products/1/revisions', { number: 2, date: '2026-12-07', detail: '   ' }],
-      ['post', '/api/products/1/revisions', { number: 2, date: '2026-12-07', detail: 'x'.repeat(1001) }],
+      ['post', '/api/products/1/revisions', { number: 2, date: '2026-12-07', values: [] }],
+      ['post', '/api/products/1/revisions', { number: 2, date: '2026-12-07', detail: '   ', values: [] }],
+      ['post', '/api/products/1/revisions', { number: 2, date: '2026-12-07', detail: 'x'.repeat(1001), values: [] }],
+      ['post', '/api/products/1/revisions', { number: 2, date: '2026-12-07', detail: 'x' }],
+      ['post', '/api/products/1/revisions', { number: 2, date: '2026-12-07', detail: 'x', values: 'x' }],
+      ['post', '/api/products/1/revisions', { number: 2, date: '2026-12-07', detail: 'x', values: [{ text: 'x' }] }],
+      ['post', '/api/products/1/revisions', { number: 2, date: '2026-12-07', detail: 'x', values: [{ attributeId: 1, text: 5 }] }],
+      ['post', '/api/products/1/revisions', { number: 2, date: '2026-12-07', detail: 'x', values: [{ attributeId: 4, points: [{ text: '' }] }] }],
+      ['post', '/api/products/1/revisions', { number: 0.5, date: '2026-12-07', detail: 'x', values: [] }],
       ['put', '/api/products/1/revisions/1', { date: '2026-12-07', values: [], detail: 'x'.repeat(1001) }],
       ['put', '/api/products/1/revisions/1', { date: '2026-12-07', values: [], detail: 5 }],
       ['put', '/api/products/1/revisions/1', { date: '2026-12-07' }],
@@ -262,13 +280,14 @@ describe('Products HTTP API', () => {
         .set('Cookie', await login('lacuna'))
         .send(body)
         .expect(400);
+      expect(products.createRevision).not.toHaveBeenCalled();
     });
 
     it('explains that a new revision needs a detail', async () => {
       const response = await http()
         .post('/api/products/1/revisions')
         .set('Cookie', await login('lacuna'))
-        .send({ number: 2, date: '2026-12-07', detail: '  ' })
+        .send({ number: 2, date: '2026-12-07', detail: '  ', values: [] })
         .expect(400);
       expect(JSON.stringify(response.body)).toContain('Indique el motivo de la nueva revisión.');
       expect(products.createRevision).not.toHaveBeenCalled();

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -8,10 +9,21 @@ import { Prisma, Role, type User } from '@prisma/client';
 import type { AuthUser } from '../../common/auth-user';
 import { isValidId } from '../../common/ids';
 import type { Page } from '../../common/page-query.dto';
+import {
+  dominates,
+  type PermissionMap,
+  toPermissionMap,
+} from '../../common/permissions';
 import { escapeLike, searchTerms } from '../../common/search';
 import { normalizeUsername } from '../../common/username';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PasswordService } from '../auth/password.service';
+import { PermissionsService } from '../permission-profiles/permissions.service';
+import {
+  LOCKING_TRANSACTION,
+  lockProfile,
+  profileLevels,
+} from '../permission-profiles/profile-lock';
 import type { CreateUserDto } from './dto/create-user.dto';
 import type { ListUsersDto } from './dto/list-users.dto';
 import type { UpdateUserDto } from './dto/update-user.dto';
@@ -29,6 +41,7 @@ const USER_VIEW = {
   isActive: true,
   createdAt: true,
   updatedAt: true,
+  permissionProfile: { select: { id: true, name: true, isActive: true } },
   creator: USER_REFERENCE,
   updater: USER_REFERENCE,
 } as const satisfies Prisma.UserSelect;
@@ -53,21 +66,38 @@ export type UserDetail = Prisma.UserGetPayload<{
 
 export type UserPage = Page<UserView>;
 
+/** A profile that can be given to an employee. */
+export interface AssignableProfile {
+  id: number;
+  name: string;
+}
+
 export interface UpdateResult {
   user: UserDetail;
   /** Only present when the password changed. */
   passwordHash?: string;
 }
 
-/** Roles that each role may create, edit and assign. */
+/**
+ * Roles that each role may create, edit and assign. An EMPLOYEE only gets
+ * here with FULL in the USERS section of its profile.
+ */
 const MANAGEABLE_ROLES: Record<Role, readonly Role[]> = {
   [Role.MASTER]: [Role.ADMIN, Role.EMPLOYEE],
   [Role.ADMIN]: [Role.EMPLOYEE],
-  [Role.EMPLOYEE]: [],
+  [Role.EMPLOYEE]: [Role.EMPLOYEE],
 };
 
-/** Fields that users may not change on their own account. */
-const SELF_LOCKED_FIELDS = ['username', 'role', 'isActive'] as const;
+/**
+ * Fields that users may not change on their own account. The profile is
+ * included so that an EMPLOYEE cannot raise its own permissions.
+ */
+const SELF_LOCKED_FIELDS = [
+  'username',
+  'role',
+  'isActive',
+  'permissionProfileId',
+] as const;
 
 const DUPLICATE_MESSAGES = {
   username: 'Ya existe un usuario con ese nombre de usuario.',
@@ -79,6 +109,7 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly passwords: PasswordService,
+    private readonly permissions: PermissionsService,
   ) {}
 
   findById(id: number): Promise<User | null> {
@@ -91,12 +122,17 @@ export class UsersService {
     });
   }
 
-  async list({
-    page,
-    pageSize,
-    search,
-    role,
-  }: ListUsersDto): Promise<UserPage> {
+  /** An EMPLOYEE only sees EMPLOYEE users. */
+  async list(
+    viewer: AuthUser,
+    { page, pageSize, search, role }: ListUsersDto,
+  ): Promise<UserPage> {
+    if (viewer.role === Role.EMPLOYEE) {
+      if (role !== undefined && role !== Role.EMPLOYEE) {
+        return { items: [], total: 0, page, pageSize };
+      }
+      role = Role.EMPLOYEE;
+    }
     const where: Prisma.UserWhereInput = { ...searchFilter(search), role };
     const [items, total] = await Promise.all([
       this.prisma.user.findMany({
@@ -111,24 +147,59 @@ export class UsersService {
     return { items, total, page, pageSize };
   }
 
-  async get(id: number): Promise<UserDetail> {
+  /** MASTER and ADMIN users do not exist for an EMPLOYEE viewer. */
+  async get(viewer: AuthUser, id: number): Promise<UserDetail> {
     const user = isValidId(id)
       ? await this.prisma.user.findUnique({
           where: { id },
           select: USER_DETAIL,
         })
       : null;
-    if (!user) {
+    if (
+      !user ||
+      (viewer.role === Role.EMPLOYEE && user.role !== Role.EMPLOYEE)
+    ) {
       throw this.notFound();
     }
     return user;
   }
 
+  /**
+   * Active profiles that the actor may assign, by name: all of them for
+   * MASTER and ADMIN, and for an EMPLOYEE only those that grant no more than
+   * its own levels, the same check that create and update apply.
+   */
+  async assignableProfiles(actor: AuthUser): Promise<AssignableProfile[]> {
+    const [actorLevels, profiles] = await Promise.all([
+      this.levelsOf(actor),
+      this.prisma.permissionProfile.findMany({
+        where: { isActive: true },
+        select: {
+          id: true,
+          name: true,
+          permissions: { select: { section: true, level: true } },
+        },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      }),
+    ]);
+    return profiles
+      .filter(
+        ({ permissions }) =>
+          !actorLevels || dominates(actorLevels, toPermissionMap(permissions)),
+      )
+      .map(({ id, name }) => ({ id, name }));
+  }
+
   async create(actor: AuthUser, dto: CreateUserDto): Promise<UserView> {
     this.assertManageable(actor, dto.role);
+    const permissionProfileId = requiredProfile(
+      dto.role,
+      dto.permissionProfileId ?? null,
+    );
+    const actorLevels = await this.levelsOf(actor);
     const passwordHash = await this.passwords.hash(dto.password);
-    return this.mapDuplicates(() =>
-      this.prisma.user.create({
+    return this.writeWithProfile(permissionProfileId, actorLevels, (tx) =>
+      tx.user.create({
         data: {
           firstName: dto.firstName,
           lastName: dto.lastName,
@@ -136,6 +207,7 @@ export class UsersService {
           username: dto.username,
           passwordHash,
           role: dto.role,
+          permissionProfileId,
           isActive: dto.isActive ?? true,
           creatorUserId: actor.id,
         },
@@ -152,7 +224,12 @@ export class UsersService {
     const target = isValidId(id)
       ? await this.prisma.user.findUnique({
           where: { id },
-          select: { username: true, role: true, isActive: true },
+          select: {
+            username: true,
+            role: true,
+            isActive: true,
+            permissionProfileId: true,
+          },
         })
       : null;
     if (!target) {
@@ -161,8 +238,23 @@ export class UsersService {
     this.assertCanUpdate(actor, id, target, dto);
 
     if (Object.values(dto).every((value) => value === undefined)) {
-      return { user: await this.get(id) };
+      return { user: await this.get(actor, id) };
     }
+    const self = id === actor.id;
+    const actorLevels = self ? null : await this.levelsOf(actor);
+    if (
+      actorLevels &&
+      !dominates(
+        actorLevels,
+        await profileLevels(this.prisma, target.permissionProfileId),
+      )
+    ) {
+      throw new ForbiddenException(
+        'No puede modificar a un empleado con más permisos que los suyos.',
+      );
+    }
+    // The own account cannot change role nor profile (SELF_LOCKED_FIELDS).
+    const next = self ? undefined : nextProfile(target, dto);
 
     const passwordHash =
       dto.password === undefined
@@ -175,34 +267,41 @@ export class UsersService {
       passwordHash,
       updaterUserId: actor.id,
     };
-    // Conditional on the role that was authorized: after a concurrent role
-    // change the write matches no row instead of reaching a protected user.
-    const { count } = await this.mapDuplicates(() =>
-      this.prisma.user.updateMany({
-        where: { id, role: target.role },
-        data:
-          id === actor.id
-            ? profile
-            : {
-                ...profile,
-                username: dto.username,
-                role: dto.role,
-                isActive: dto.isActive,
-              },
-      }),
-    );
+    // Conditional on the role and profile that were authorized: after a
+    // concurrent change the write matches no row instead of reaching a
+    // protected user.
+    const write = (tx: Prisma.TransactionClient) =>
+      tx.user.updateMany({
+        where: {
+          id,
+          role: target.role,
+          permissionProfileId: target.permissionProfileId,
+        },
+        data: next
+          ? {
+              ...profile,
+              username: dto.username,
+              role: dto.role,
+              isActive: dto.isActive,
+              permissionProfileId: next.profileId,
+            }
+          : profile,
+      });
+    const { count } = next?.check
+      ? await this.writeWithProfile(next.profileId, actorLevels, write)
+      : await this.mapDuplicates(() => write(this.prisma));
     if (count === 0) {
       throw new ConflictException(
         'El usuario fue modificado por otra persona. Actualice la lista e inténtelo nuevamente.',
       );
     }
-    return { user: await this.get(id), passwordHash };
+    return { user: await this.get(actor, id), passwordHash };
   }
 
   private assertCanUpdate(
     actor: AuthUser,
     id: number,
-    target: Pick<User, 'username' | 'role' | 'isActive'>,
+    target: UpdateTarget,
     dto: UpdateUserDto,
   ): void {
     if (id === actor.id) {
@@ -212,7 +311,7 @@ export class UsersService {
       );
       if (changesLocked) {
         throw new ForbiddenException(
-          'No puede modificar su propio usuario, rol ni estado.',
+          'No puede modificar su propio usuario, rol, estado ni perfil de permisos.',
         );
       }
       return;
@@ -221,6 +320,52 @@ export class UsersService {
     if (dto.role !== undefined) {
       this.assertManageable(actor, dto.role);
     }
+  }
+
+  /**
+   * Levels of an EMPLOYEE actor, read from the database like the guard does;
+   * null for MASTER and ADMIN, who are not limited by them.
+   */
+  private async levelsOf(actor: AuthUser): Promise<PermissionMap | null> {
+    return actor.role === Role.EMPLOYEE
+      ? this.permissions.effective(actor)
+      : null;
+  }
+
+  /**
+   * Writes a user that gets a profile. The profile row stays locked until the
+   * write commits, so it cannot be deactivated in between; it must be active
+   * and, for an EMPLOYEE actor, grant no more than the actor has.
+   */
+  private writeWithProfile<T>(
+    profileId: number | null,
+    actorLevels: PermissionMap | null,
+    write: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    if (profileId === null) {
+      return this.mapDuplicates(() => write(this.prisma));
+    }
+    return this.mapDuplicates(() =>
+      this.prisma.$transaction(async (tx) => {
+        const profile = await lockProfile(tx, profileId);
+        if (!profile?.isActive) {
+          throw invalidProfile(
+            'El perfil de permisos no existe o está inactivo.',
+          );
+        }
+        if (
+          actorLevels &&
+          !dominates(actorLevels, await profileLevels(tx, profileId))
+        ) {
+          throw new ForbiddenException({
+            message:
+              'No puede asignar un perfil de permisos con más permisos que los suyos.',
+            field: 'permissionProfileId',
+          });
+        }
+        return write(tx);
+      }, LOCKING_TRANSACTION),
+    );
   }
 
   private assertManageable(actor: AuthUser, role: Role): void {
@@ -250,6 +395,57 @@ export class UsersService {
   private notFound(): NotFoundException {
     return new NotFoundException('El usuario no existe.');
   }
+}
+
+type UpdateTarget = Pick<
+  User,
+  'username' | 'role' | 'isActive' | 'permissionProfileId'
+>;
+
+/**
+ * Profile that the user ends with after an update, and whether it must be
+ * checked: when it changes, when the user becomes an EMPLOYEE and when an
+ * EMPLOYEE is reactivated. Promoting to MASTER or ADMIN clears it.
+ */
+function nextProfile(
+  target: UpdateTarget,
+  dto: UpdateUserDto,
+): { profileId: number | null; check: boolean } {
+  const role = dto.role ?? target.role;
+  const requested =
+    dto.permissionProfileId !== undefined
+      ? dto.permissionProfileId
+      : role === Role.EMPLOYEE
+        ? target.permissionProfileId
+        : null;
+  return {
+    profileId: requiredProfile(role, requested),
+    check:
+      role === Role.EMPLOYEE &&
+      (requested !== target.permissionProfileId ||
+        role !== target.role ||
+        (dto.isActive === true && !target.isActive)),
+  };
+}
+
+/** EMPLOYEE users need a profile; MASTER and ADMIN may not have one. */
+function requiredProfile(role: Role, profileId: number | null): number | null {
+  if (role !== Role.EMPLOYEE) {
+    if (profileId !== null) {
+      throw invalidProfile(
+        'Solo los empleados pueden tener un perfil de permisos.',
+      );
+    }
+    return null;
+  }
+  if (profileId === null) {
+    throw invalidProfile('Debe asignar un perfil de permisos al empleado.');
+  }
+  return profileId;
+}
+
+function invalidProfile(message: string): BadRequestException {
+  return new BadRequestException({ message, field: 'permissionProfileId' });
 }
 
 /** Every term must match some field, so a full name can be searched. */
@@ -283,6 +479,9 @@ function duplicateField(
     return undefined;
   }
   const target: unknown = error.meta?.target;
-  const words = [target].flat().join(' ').split(/[^A-Za-z0-9]+/);
+  const words = [target]
+    .flat()
+    .join(' ')
+    .split(/[^A-Za-z0-9]+/);
   return (['username', 'dni'] as const).find((field) => words.includes(field));
 }

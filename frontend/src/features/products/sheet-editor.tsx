@@ -3,10 +3,11 @@
 import { ArrowLeftIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { ListSkeleton } from "@/components/list/list-parts";
+import { PageEyebrow } from "@/components/page-eyebrow";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,6 +27,7 @@ import { api, ApiError, UNAVAILABLE_MESSAGE } from "@/lib/api/client";
 import type {
   AttributeOption,
   ProductDetail,
+  Revision,
   SheetValue,
   SheetValueInput,
   TemplateRow,
@@ -39,16 +41,18 @@ import {
 } from "./sheet-format";
 import { productFields } from "./product-dialog";
 import { detailError, RevisionDetailField } from "./revision-detail-field";
+import { MAX_REVISION_NUMBER, type RevisionDraft } from "./revision-draft";
 import { isNotFound, ProductNotFound } from "./sheet-view";
 import { useCategoryOptions } from "./use-category-options";
 
 /** The API caps a page at 100; sheets use a handful of option lists. */
 const MAX_OPTION_ATTRIBUTES = 100;
 const NUMBER_PLACEHOLDER = "Ej.: > 99, < 0.5, 5.0 - 6.5, --";
+const INACTIVE_OPTION_ERROR =
+  "La opción seleccionada está inactiva; elija otra o deje el campo sin valor.";
 /** Bounds the API accepts. */
 const MIN_TEMPERATURE = -273;
 const MAX_TEMPERATURE = 5000;
-const MAX_REVISION_NUMBER = 9999;
 const TEXTAREA =
   "min-h-20 w-full rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30";
 
@@ -134,7 +138,7 @@ export function buildValues(
               !/^-?[0-9]+$/.test(point.temperature.trim()),
           )
         ) {
-          errors[key] = "La temperatura debe ser un número entero de ºC.";
+          errors[key] = "La temperatura debe ser un número entero de °C.";
           continue;
         }
         const temperatures = points.map((point) => point.temperature.trim());
@@ -147,7 +151,7 @@ export function buildValues(
           )
         ) {
           errors[key] =
-            `La temperatura debe estar entre ${MIN_TEMPERATURE} y ${MAX_TEMPERATURE} ºC.`;
+            `La temperatura debe estar entre ${MIN_TEMPERATURE} y ${MAX_TEMPERATURE} °C.`;
           continue;
         }
         // A value without temperature also counts once.
@@ -195,21 +199,50 @@ function errorField(error: ApiError): string {
 
 type SheetEditorProps =
   | { mode: "create" }
-  | { mode: "edit"; productId: number };
+  | {
+      mode: "edit";
+      productId: number;
+      /**
+       * Edits a new revision that starts as a copy of the current one (or of
+       * `draft.base`) and is created only on save; without it, the current
+       * revision is edited.
+       */
+      draft?: RevisionDraft;
+    };
 
 export function SheetEditor(props: SheetEditorProps) {
+  const router = useRouter();
   const productId = props.mode === "edit" ? props.productId : null;
+  const draft = props.mode === "edit" ? props.draft : undefined;
+  const baseNumber = draft?.base;
   const loadProduct = useCallback(
     (signal: AbortSignal) => api.products.get(productId as number, signal),
     [productId],
   );
   const product = useResource(productId === null ? null : loadProduct);
+  const loadBase = useCallback(
+    (signal: AbortSignal) =>
+      api.products.revision(productId as number, baseNumber as number, signal),
+    [productId, baseNumber],
+  );
+  const base = useResource(
+    productId === null || baseNumber === undefined ? null : loadBase,
+  );
+  // A draft copying a revision the product does not have is a malformed
+  // link, like the ones the page itself sends back to the product.
+  const unknownBase = isNotFound(base.error) && !isNotFound(product.error);
+  useEffect(() => {
+    if (unknownBase) router.replace(`/catalogo/productos/${productId}`);
+  }, [unknownBase, productId, router]);
 
   if (productId === null) {
     return <EditorForm product={null} />;
   }
   if (isNotFound(product.error)) {
     return <ProductNotFound />;
+  }
+  if (unknownBase) {
+    return <ListSkeleton label="Cargando ficha técnica…" />;
   }
   if (product.error) {
     return (
@@ -220,7 +253,16 @@ export function SheetEditor(props: SheetEditorProps) {
       />
     );
   }
-  if (!product.value) {
+  if (base.error) {
+    return (
+      <LoadError
+        title="No se pudo cargar la revisión"
+        error={base.error}
+        retry={base.reload}
+      />
+    );
+  }
+  if (!product.value || (baseNumber !== undefined && !base.value)) {
     return <ListSkeleton label="Cargando ficha técnica…" />;
   }
   if (!product.value.revision) {
@@ -228,9 +270,14 @@ export function SheetEditor(props: SheetEditorProps) {
   }
   return (
     <EditorForm
-      key={product.value.revision.id}
+      key={`${product.value.revision.id}-${base.value?.id ?? ""}`}
       product={product.value}
-      onReload={product.reload}
+      draft={draft ?? null}
+      source={base.value}
+      onReload={() => {
+        product.reload();
+        if (baseNumber !== undefined) base.reload();
+      }}
     />
   );
 }
@@ -265,15 +312,26 @@ function LoadError({
 /** Product fields on creation, then the values of the sector template. */
 function EditorForm({
   product,
+  draft = null,
+  source = null,
   onReload,
 }: {
   product: ProductDetail | null;
+  /** A new revision copied from the current one, not created yet. */
+  draft?: RevisionDraft | null;
+  /** The revision a draft copies its values from, if not the current one. */
+  source?: Revision | null;
   /** Loads the product again; a newer revision remounts the form. */
   onReload?: () => void;
 }) {
   const router = useRouter();
   const handleSessionExpired = useSessionExpired();
+  /** The revision being edited, or the current one a draft follows. */
   const revision = product?.revision ?? null;
+  /** The revision whose values fill the form. */
+  const copied = source ?? revision;
+  /** Number of the revision the values are saved to. */
+  const targetNumber = draft ? draft.number : revision?.number;
 
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
@@ -281,12 +339,14 @@ function EditorForm({
     product?.category.sector.id,
   );
   const [categoryId, setCategoryId] = useState("");
-  const [number, setNumber] = useState(revision ? String(revision.number) : "1");
-  const [date, setDate] = useState(revision?.date ?? today());
-  const [detail, setDetail] = useState(revision?.detail ?? "");
+  const [number, setNumber] = useState(
+    draft ? String(draft.number) : revision ? String(revision.number) : "1",
+  );
+  const [date, setDate] = useState(draft?.date ?? revision?.date ?? today());
+  const [detail, setDetail] = useState(draft?.detail ?? revision?.detail ?? "");
   const [state, setState] = useState<Record<number, ValueState>>(() =>
     Object.fromEntries(
-      (revision?.values ?? []).map((value) => [value.attribute.id, toState(value)]),
+      (copied?.values ?? []).map((value) => [value.attribute.id, toState(value)]),
     ),
   );
   const [errors, setErrors] = useState<Errors>({});
@@ -329,11 +389,38 @@ function EditorForm({
       ? template.value.items
       : null;
   const outside =
-    revision && rows
-      ? revision.values.filter(
+    copied && rows
+      ? copied.values.filter(
           (value) => !rows.some((row) => row.attribute.id === value.attribute.id),
         )
       : [];
+
+  /** The option the copied revision has for the attribute, if any. */
+  function copiedOption(attributeId: number) {
+    return (
+      copied?.values.find((value) => value.attribute.id === attributeId)?.option ??
+      null
+    );
+  }
+
+  /**
+   * Values whose option was deactivated since it was chosen; the API rejects
+   * them, so all of them are marked before sending instead of one per try.
+   */
+  function inactiveOptionErrors(): Errors {
+    const found: Errors = {};
+    for (const { attribute } of rows ?? []) {
+      if (attribute.valueType !== "OPTION") continue;
+      const optionId = state[attribute.id]?.optionId;
+      const option = options.value
+        ?.get(attribute.id)
+        ?.find((item) => String(item.id) === optionId);
+      if (option && !option.isActive) {
+        found[valueKey(attribute.id)] = INACTIVE_OPTION_ERROR;
+      }
+    }
+    return found;
+  }
 
   function update(attributeId: number, changes: Partial<ValueState>) {
     setState((current) => ({
@@ -361,12 +448,23 @@ function EditorForm({
         fields.add(field);
       }
     }
+    if (draft) fields.add("number");
     for (const row of rows ?? []) fields.add(valueKey(row.attribute.id));
     return fields;
   }
 
   function validateProduct(): Errors {
     const found: Errors = {};
+    if (draft && revision) {
+      if (
+        !/^[0-9]+$/.test(number) ||
+        Number(number) <= revision.number ||
+        Number(number) > MAX_REVISION_NUMBER
+      ) {
+        found.number = `El número debe ser mayor que ${revision.number} y no superar ${MAX_REVISION_NUMBER}.`;
+      }
+      return found;
+    }
     if (product) return found;
     const checks = [
       ["name", productFields.name.safeParse(name)],
@@ -401,8 +499,9 @@ function EditorForm({
     if (!rows) return;
     const found = validateProduct();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) found.date = "Ingrese la fecha.";
-    const invalidDetail = detailError(detail, false);
+    const invalidDetail = detailError(detail, draft !== null);
     if (invalidDetail) found.detail = invalidDetail;
+    Object.assign(found, inactiveOptionErrors());
     const built = buildValues(rows, state);
     const all = "errors" in built ? { ...found, ...built.errors } : found;
     setErrors(all);
@@ -422,7 +521,15 @@ function EditorForm({
     setSubmitting(true);
     let savedId: number;
     try {
-      if (product && revision) {
+      if (product && draft) {
+        await api.products.newRevision(product.id, {
+          number: Number(number),
+          date,
+          detail: detail.trim(),
+          values: built.values,
+        });
+        savedId = product.id;
+      } else if (product && revision) {
         await api.products.saveRevision(product.id, revision.number, {
           date,
           values: built.values,
@@ -464,6 +571,12 @@ function EditorForm({
       setStale(error.status === 409 || field.startsWith("values."));
       return;
     }
+    if (draft) {
+      toast.success(`Revisión ${number} creada.`);
+      // Replaced, so going back does not reopen a draft that was already saved.
+      router.replace(`/catalogo/productos/${savedId}`);
+      return;
+    }
     toast.success(product ? "Ficha técnica guardada." : "Producto creado.");
     router.push(`/catalogo/productos/${savedId}`);
   }
@@ -478,10 +591,17 @@ function EditorForm({
           {product ? product.name : "Productos"}
         </Link>
       </Button>
-      <h1 className="mt-2 text-2xl font-semibold tracking-tight">
-        {product
-          ? `Editar ficha · Rev.${revision?.number}`
-          : "Nuevo producto"}
+      <PageEyebrow
+        section="/catalogo/productos"
+        details={product ? ["Ficha"] : []}
+        className="mt-3"
+      />
+      <h1 className="text-2xl font-semibold tracking-tight">
+        {draft
+          ? `Nueva revisión · Rev.${draft.number} (sin guardar)`
+          : product
+            ? `Editar ficha · Rev.${revision?.number}`
+            : "Nuevo producto"}
       </h1>
       {product && (
         <p className="text-sm text-muted-foreground">
@@ -489,9 +609,26 @@ function EditorForm({
           {product.category.sector.name}
         </p>
       )}
+      {draft && revision && copied && (
+        <Alert className="mt-4">
+          <AlertTitle>
+            Copia de la Rev.{copied.number}, todavía sin guardar
+          </AlertTitle>
+          <AlertDescription>
+            La revisión nueva se crea solo al guardar; entonces la Rev.
+            {revision.number} queda como histórica
+            {copied.number !== revision.number &&
+              ` y la Rev.${copied.number} no cambia`}
+            . Si cancela o cierra la página, no se crea nada.
+          </AlertDescription>
+        </Alert>
+      )}
 
       <form noValidate onSubmit={submit} className="mt-4 flex flex-col gap-6">
         <section className="grid gap-4 rounded-xl border bg-card p-4 sm:grid-cols-2">
+          {draft && (
+            <TextField id="number" label="Número de revisión" required value={number} onChange={setNumber} placeholder={`Mayor que ${revision?.number}`} errors={errors} inputMode="numeric" />
+          )}
           {!product && (
             <>
               <TextField id="name" label="Nombre" required value={name} onChange={setName} placeholder="Ej.: SUPERFLOW 80 FM" errors={errors} />
@@ -572,10 +709,13 @@ function EditorForm({
           <RevisionDetailField
             id={fieldId("detail")}
             className="sm:col-span-2"
+            required={draft !== null}
             description={
-              product
-                ? "Motivo de la revisión. Si ya tiene detalle, solo puede borrarse en la primera revisión."
-                : "Comentario sobre la primera revisión (opcional)."
+              draft
+                ? "Motivo de la nueva revisión."
+                : product
+                  ? "Motivo de la revisión. Si ya tiene detalle, solo puede borrarse en la primera revisión."
+                  : "Comentario sobre la primera revisión (opcional)."
             }
             value={detail}
             onChange={setDetail}
@@ -638,10 +778,7 @@ function EditorForm({
                       row={row}
                       value={state[row.attribute.id] ?? EMPTY}
                       options={options.value?.get(row.attribute.id) ?? []}
-                      currentOption={
-                        revision?.values.find((value) => value.attribute.id === row.attribute.id)
-                          ?.option ?? null
-                      }
+                      currentOption={copiedOption(row.attribute.id)}
                       error={errors[valueKey(row.attribute.id)]}
                       onChange={(changes) => update(row.attribute.id, changes)}
                     />
@@ -657,8 +794,9 @@ function EditorForm({
             <AlertTitle>Valores fuera de la plantilla</AlertTitle>
             <AlertDescription>
               {outside.map((value) => value.attribute.name).join(", ")}: estos
-              valores no forman parte de la plantilla actual y se quitarán de la
-              Rev.{revision?.number} al guardar.
+              valores no forman parte de la plantilla actual y{" "}
+              {draft ? "no se copiarán a la" : "se quitarán de la"} Rev.
+              {targetNumber} al guardar.
             </AlertDescription>
             {confirmingOutside && (
               <div className="mt-2 flex flex-wrap gap-2">
@@ -770,7 +908,7 @@ function ValueField({ row, value, options, currentOption, error, onChange }: Val
     attribute.unit ? ` (${attribute.unit})` : ""
   }${required ? " *" : ""}`;
   const describedBy =
-    [error ? errorId : null, inactiveSelected(value, options, currentOption) ? `${id}-inactive` : null]
+    [error ? errorId : null, !error && inactiveSelected(value, options, currentOption) ? `${id}-inactive` : null]
       .filter(Boolean)
       .join(" ") || undefined;
   const control = {
@@ -859,12 +997,13 @@ function ValueField({ row, value, options, currentOption, error, onChange }: Val
           <Input
             aria-label={`Condición de ensayo de ${attribute.name}`}
             value={value.condition}
-            placeholder="Condición (opcional), ej.: 5 hs, 1665 ºC"
+            placeholder="Condición (opcional), ej.: 5 hs, 1665 °C"
             onChange={(event) => onChange({ condition: event.target.value })}
           />
         </div>
       )}
       {attribute.valueType === "OPTION" &&
+        !error &&
         inactiveSelected(value, options, currentOption) && (
           <FieldDescription id={`${id}-inactive`}>
             La opción seleccionada está inactiva; elija otra.
@@ -916,8 +1055,8 @@ function SeriesEditor({
             id={index === 0 ? id : undefined}
             className="w-32"
             inputMode="numeric"
-            aria-label={`Temperatura ${index + 1} de ${name} (ºC)`}
-            placeholder="ºC (opcional)"
+            aria-label={`Temperatura ${index + 1} de ${name} (°C)`}
+            placeholder="°C (opcional)"
             value={point.temperature}
             onChange={(event) => setPoint(point.key, { temperature: event.target.value })}
             aria-invalid={index === 0 && invalid ? true : undefined}

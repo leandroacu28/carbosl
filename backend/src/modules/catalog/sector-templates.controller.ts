@@ -11,9 +11,9 @@ import {
   Put,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { Role } from '@prisma/client';
+import { PermissionSection } from '@prisma/client';
 import type { AuthUser } from '../../common/auth-user';
-import { CurrentUser, Roles } from '../../common/decorators';
+import { CurrentUser, RequireSection } from '../../common/decorators';
 import {
   AddSectorAttributeDto,
   ReorderSectorAttributesDto,
@@ -26,8 +26,8 @@ import {
 } from './sector-templates.service';
 
 /**
- * Technical sheet template of a sector. Every signed-in user can read it;
- * MASTER and ADMIN edit it. Changes answer with the whole template.
+ * Technical sheet template of a sector. Part of SECTORS: reading
+ * needs READ and editing FULL. Changes answer with the whole template.
  */
 @ApiTags('catalog')
 @Controller('sectors/:sectorId/attributes')
@@ -35,6 +35,7 @@ export class SectorTemplatesController {
   constructor(private readonly templates: SectorTemplatesService) {}
 
   @Get()
+  @RequireSection(PermissionSection.SECTORS, 'READ')
   @Header('Cache-Control', 'no-store')
   get(
     @Param('sectorId', ParseIntPipe) sectorId: number,
@@ -43,6 +44,7 @@ export class SectorTemplatesController {
   }
 
   @Get('available')
+  @RequireSection(PermissionSection.SECTORS, 'READ')
   @Header('Cache-Control', 'no-store')
   available(
     @Param('sectorId', ParseIntPipe) sectorId: number,
@@ -51,7 +53,7 @@ export class SectorTemplatesController {
   }
 
   @Post()
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.SECTORS, 'FULL')
   add(
     @CurrentUser() actor: AuthUser,
     @Param('sectorId', ParseIntPipe) sectorId: number,
@@ -61,7 +63,7 @@ export class SectorTemplatesController {
   }
 
   @Put('order')
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.SECTORS, 'FULL')
   reorder(
     @CurrentUser() actor: AuthUser,
     @Param('sectorId', ParseIntPipe) sectorId: number,
@@ -71,7 +73,7 @@ export class SectorTemplatesController {
   }
 
   @Patch(':attributeId')
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.SECTORS, 'FULL')
   update(
     @CurrentUser() actor: AuthUser,
     @Param('sectorId', ParseIntPipe) sectorId: number,
@@ -82,7 +84,7 @@ export class SectorTemplatesController {
   }
 
   @Delete(':attributeId')
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.SECTORS, 'FULL')
   remove(
     @CurrentUser() actor: AuthUser,
     @Param('sectorId', ParseIntPipe) sectorId: number,

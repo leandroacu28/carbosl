@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
+import { Forbidden } from "@/components/forbidden";
 import {
   fromQuery,
   pagingFromQuery,
   toPagedQuery,
 } from "@/features/selector/selector-filters";
 import { SelectorView } from "@/features/selector/selector-view";
+import { can } from "@/lib/access";
 import { getSession } from "@/lib/api/server";
 
 export const metadata: Metadata = { title: "Selector de productos" };
@@ -29,6 +31,9 @@ export default async function SelectorPage({
   }
   if (session.status === "unavailable") {
     return null;
+  }
+  if (!can(session.user, "SELECTOR", "READ")) {
+    return <Forbidden />;
   }
   // Every server render is a real navigation, such as the sidebar link, and
   // starts over from the URL. Filter changes only replace the URL on the

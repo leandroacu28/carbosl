@@ -2,6 +2,7 @@
 
 import { useRef } from "react";
 
+import { PageEyebrow } from "@/components/page-eyebrow";
 import {
   hasFilters,
   type SelectorFilters,
@@ -36,6 +37,7 @@ export function SelectorView({
   return (
     <>
       <div className="flex flex-col gap-1">
+        <PageEyebrow section="/catalogo/selector" className="mb-0" />
         <h1 className="text-2xl font-semibold tracking-tight">
           Selector de productos
         </h1>

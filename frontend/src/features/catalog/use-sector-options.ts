@@ -17,8 +17,11 @@ export interface SectorOptions {
   retry: () => void;
 }
 
-/** Every sector, for filters and selects. */
-export function useSectorOptions(): SectorOptions {
+/**
+ * Every sector, for filters and selects. Nothing is loaded while `enabled`
+ * is false, e.g. for a user who cannot read Sectores.
+ */
+export function useSectorOptions(enabled = true): SectorOptions {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{
     attempt: number;
@@ -28,6 +31,7 @@ export function useSectorOptions(): SectorOptions {
   const handleSessionExpired = useSessionExpired();
 
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     api.sectors
       .list({ page: 1, pageSize: MAX_SECTORS, search: "" }, controller.signal)
@@ -48,10 +52,10 @@ export function useSectorOptions(): SectorOptions {
         },
       );
     return () => controller.abort();
-  }, [attempt, handleSessionExpired]);
+  }, [attempt, enabled, handleSessionExpired]);
 
   const retry = useCallback(() => setAttempt((count) => count + 1), []);
-  const loading = result.attempt !== attempt;
+  const loading = enabled && result.attempt !== attempt;
   return {
     sectors: result.sectors,
     error: loading ? null : result.error,

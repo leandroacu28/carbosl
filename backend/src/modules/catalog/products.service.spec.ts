@@ -344,79 +344,92 @@ describe('ProductsService', () => {
   });
 
   describe('createRevision', () => {
-    it('copies the current values that are still in the template', async () => {
+    const newRevision = (values: SheetValueDto[], number = 2) => {
       const { service, prisma } = setup();
-      prisma.sheetValue.findMany.mockResolvedValue([
-        {
-          attributeId: 1,
-          text: 'x',
-          optionId: null,
-          condition: null,
-          qualifier: null,
-          minValue: null,
-          maxValue: null,
-          points: [],
-        },
-        {
-          attributeId: 50,
-          text: 'gone',
-          optionId: null,
-          condition: null,
-          qualifier: null,
-          minValue: null,
-          maxValue: null,
-          points: [],
-        },
+      return {
+        prisma,
+        result: service.createRevision(actor, 9, {
+          number,
+          date: '2026-12-07',
+          detail: 'Cambio de proveedor.',
+          values,
+        }),
+      };
+    };
+
+    it('creates the revision with the given values in one transaction', async () => {
+      const { prisma, result } = newRevision([
+        ...required,
+        { attributeId: 3, text: '> 80' },
       ]);
-      await service.createRevision(actor, 9, {
-        number: 2,
-        date: '2026-12-07',
-        detail: 'Cambio de proveedor.',
-      });
-      expect(firstArg(prisma.sheetRevision.create)).toMatchObject({
+      await result;
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$queryRaw).toHaveBeenCalled();
+      expect(firstArg(prisma.sheetRevision.create)).toEqual({
         data: {
           productId: 9,
           number: 2,
+          date: new Date('2026-12-07T00:00:00.000Z'),
+          detail: 'Cambio de proveedor.',
           creatorUserId: 2,
-          values: { create: [{ attributeId: 1, points: { create: [] } }] },
+          values: {
+            create: [
+              { attributeId: 1, text: 'Hormigón refractario' },
+              { attributeId: 2, optionId: 22 },
+              {
+                attributeId: 3,
+                text: '> 80',
+                qualifier: 'GT',
+                minValue: '80',
+                maxValue: null,
+                condition: null,
+              },
+            ],
+          },
         },
+        select: { id: true },
       });
+      // The current revision is not touched: it just stops being the highest.
+      expect(prisma.sheetRevision.update).not.toHaveBeenCalled();
+      expect(prisma.sheetValue.deleteMany).not.toHaveBeenCalled();
     });
 
-    it('copies without validating, so the user can fix the new revision', async () => {
-      const { service, prisma } = setup();
-      // Only an inactive option for Liga: saving it would fail, copying not.
-      prisma.sheetValue.findMany.mockResolvedValue([
-        {
-          attributeId: 2,
-          text: null,
-          optionId: 99,
-          condition: null,
-          qualifier: null,
-          minValue: null,
-          maxValue: null,
-          points: [],
-        },
-      ]);
-      await service.createRevision(actor, 9, {
-        number: 2,
-        date: '2026-12-07',
-        detail: 'Cambio de proveedor.',
-      });
-      expect(firstArg(prisma.sheetRevision.create)).toMatchObject({
-        data: { values: { create: [{ attributeId: 2, optionId: 99 }] } },
-      });
-    });
+    it.each<[string, SheetValueDto[], string]>([
+      [
+        'a missing required value',
+        [required[0]!],
+        'Complete los campos obligatorios: Liga.',
+      ],
+      [
+        'an attribute outside the template',
+        [...required, { attributeId: 99, text: 'x' }],
+        'no forma parte de la plantilla',
+      ],
+      [
+        'an inactive or foreign option',
+        [required[0]!, { attributeId: 2, optionId: 77 }],
+        'Liga: la opción no existe',
+      ],
+      [
+        'an unreadable number',
+        [...required, { attributeId: 3, text: '71 MPa' }],
+        'Al2O3: "71 MPa" no es un valor válido',
+      ],
+    ])(
+      'validates the values like saving does: rejects %s',
+      async (_label, values, message) => {
+        const { prisma, result } = newRevision(values);
+        await expect(result).rejects.toThrow(BadRequestException);
+        await expect(result).rejects.toThrow(message);
+        expect(prisma.sheetRevision.create).not.toHaveBeenCalled();
+      },
+    );
 
     it('requires a number above the current revision', async () => {
-      const { service, prisma } = setup();
-      await expect(
-        service.createRevision(actor, 9, {
-          number: 1,
-          date: '2026-12-07',
-          detail: 'Cambio de proveedor.',
-        }),
-      ).rejects.toThrow('mayor que el de la revisión vigente (Rev. 1)');
+      const { prisma, result } = newRevision(required, 1);
+      await expect(result).rejects.toThrow(
+        'mayor que el de la revisión vigente (Rev. 1)',
+      );
       expect(prisma.sheetRevision.create).not.toHaveBeenCalled();
     });
 
@@ -430,8 +443,22 @@ describe('ProductsService', () => {
           number: 2,
           date: '2026-12-07',
           detail: 'Cambio de proveedor.',
+          values: required,
         }),
       ).rejects.toMatchObject({ response: { field: 'number' } });
+    });
+
+    it('rejects an impossible date before writing', async () => {
+      const { service, prisma } = setup();
+      await expect(
+        service.createRevision(actor, 9, {
+          number: 2,
+          date: '2026-02-30',
+          detail: 'Cambio de proveedor.',
+          values: required,
+        }),
+      ).rejects.toMatchObject({ response: { field: 'date' } });
+      expect(prisma.sheetRevision.create).not.toHaveBeenCalled();
     });
   });
 
@@ -516,6 +543,7 @@ describe('ProductsService', () => {
         number: 2,
         date: '2026-12-07',
         detail: 'Cambio de proveedor.',
+        values: required,
       });
       expect(firstArg(prisma.sheetRevision.create)).toMatchObject({
         data: { number: 2, detail: 'Cambio de proveedor.' },
@@ -647,6 +675,7 @@ describe('ProductsService', () => {
       const dto = plainToInstance(NewRevisionDto, {
         number: 2,
         date: '2026-12-07',
+        values: required,
         ...body,
       });
       const errors = await validate(dto);
@@ -674,9 +703,35 @@ describe('ProductsService', () => {
         number: 2,
         date: '2026-12-07',
         detail: `  ${'a'.repeat(1000)}  `,
+        values: required,
       });
       expect(await validate(dto)).toEqual([]);
       expect(dto.detail).toHaveLength(1000);
+    });
+
+    it.each([
+      ['missing', { values: undefined }, 'Los valores deben ser una lista.'],
+      ['not a list', { values: 'x' }, 'Los valores deben ser una lista.'],
+      [
+        'too many',
+        { values: Array.from({ length: 501 }, () => ({ attributeId: 1 })) },
+        'La ficha tiene demasiados valores.',
+      ],
+    ])('validates the values when they are %s', async (_, body, message) => {
+      expect(
+        await errorsOf({ detail: 'Cambio de proveedor.', ...body }),
+      ).toContain(message);
+    });
+
+    it('validates each value like saving a revision does', async () => {
+      const dto = plainToInstance(NewRevisionDto, {
+        number: 2,
+        date: '2026-12-07',
+        detail: 'Cambio de proveedor.',
+        values: [{ attributeId: 'x' }],
+      });
+      const errors = await validate(dto);
+      expect(errors.map((error) => error.property)).toEqual(['values']);
     });
   });
 

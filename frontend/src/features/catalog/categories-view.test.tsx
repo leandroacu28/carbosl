@@ -15,9 +15,10 @@ import type {
   CategoryDetail,
   Page,
   Sector,
-  User,
+  SessionUser,
 } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
+import { admin, employee, master } from "@/test/session-users";
 import { CategoriesView } from "./categories-view";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn() }));
@@ -29,9 +30,6 @@ const toast = vi.hoisted(() => ({
 }));
 vi.mock("sonner", () => ({ toast }));
 
-const master: User = { id: 1, username: "lacuna", role: "MASTER" };
-const admin: User = { id: 2, username: "admin", role: "ADMIN" };
-const employee: User = { id: 3, username: "employee", role: "EMPLOYEE" };
 
 const audit = {
   isActive: true,
@@ -351,7 +349,7 @@ describe("CategoriesView status and information", () => {
     );
   });
 
-  async function pick(actor: User, name: string, item: string) {
+  async function pick(actor: SessionUser, name: string, item: string) {
     render(<CategoriesView actor={actor} />);
     await screen.findByRole("table");
     await userEvent.click(
@@ -462,7 +460,7 @@ describe("CategoriesView status and information", () => {
       ...changes,
     });
 
-    async function openInfo(actor: User) {
+    async function openInfo(actor: SessionUser) {
       await pick(actor, "Aislantes (Terminados Monolíticos)", "Información");
       return within(await screen.findByRole("dialog"));
     }

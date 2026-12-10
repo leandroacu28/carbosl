@@ -67,7 +67,11 @@ const labels = () =>
     .queryAllByRole<HTMLInputElement>("checkbox")
     .map((box) => nameOf.get(box.value));
 
-const summary = () => screen.getByText(/^Ciudad/, { selector: "summary" });
+// The label sits in a span next to the chevron icon.
+const summary = () =>
+  screen
+    .getByText(/^Ciudad/, { selector: "summary > span" })
+    .closest("summary")!;
 
 async function open(user: ReturnType<typeof userEvent.setup>) {
   await user.click(summary());

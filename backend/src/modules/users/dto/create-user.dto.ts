@@ -4,13 +4,17 @@ import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
+  IsInt,
   IsNotEmpty,
   IsString,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateIf,
 } from 'class-validator';
+import { MAX_ID } from '../../../common/ids';
 import { Trim } from '../../../common/trim';
 import {
   normalizeUsername,
@@ -67,6 +71,17 @@ export class CreateUserDto {
   @ApiProperty({ enum: Role })
   @IsEnum(Role, { message: 'El rol no es válido.' })
   role!: Role;
+
+  /**
+   * Required for EMPLOYEE and must name an active profile. MASTER and ADMIN
+   * have none: send null or omit it. The service checks it against the role.
+   */
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  @ValidateIf((_dto, value) => value !== undefined && value !== null)
+  @IsInt({ message: 'El perfil de permisos no es válido.' })
+  @Min(1, { message: 'El perfil de permisos no es válido.' })
+  @Max(MAX_ID, { message: 'El perfil de permisos no es válido.' })
+  permissionProfileId?: number | null;
 
   // No initializer: UpdateUserDto would inherit it. Not @IsOptional() either,
   // because it accepts null.

@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
+import { Forbidden } from "@/components/forbidden";
 import { SectorsView } from "@/features/catalog/sectors-view";
+import { can } from "@/lib/access";
 import { getSession } from "@/lib/api/server";
 
 export const metadata: Metadata = { title: "Sectores" };
@@ -15,6 +17,9 @@ export default async function SectorsPage() {
   }
   if (session.status === "unavailable") {
     return null;
+  }
+  if (!can(session.user, "SECTORS", "READ")) {
+    return <Forbidden />;
   }
   return <SectorsView actor={session.user} />;
 }

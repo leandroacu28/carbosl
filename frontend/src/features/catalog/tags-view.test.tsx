@@ -15,9 +15,10 @@ import type {
   TagDetail,
   TagDimension,
   TagRow,
-  User,
+  SessionUser,
 } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
+import { employee, master } from "@/test/session-users";
 import { TagsView } from "./tags-view";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn() }));
@@ -29,8 +30,6 @@ const toast = vi.hoisted(() => ({
 }));
 vi.mock("sonner", () => ({ toast }));
 
-const master: User = { id: 1, username: "lacuna", role: "MASTER" };
-const employee: User = { id: 3, username: "employee", role: "EMPLOYEE" };
 
 const audit = {
   isActive: true,
@@ -389,7 +388,7 @@ describe("TagsView", () => {
       ...changes,
     });
 
-    async function openInfo(actor: User) {
+    async function openInfo(actor: SessionUser) {
       render(<TagsView actor={actor} />);
       await screen.findByRole("table");
       await userEvent.click(

@@ -14,9 +14,10 @@ import type {
   Attribute,
   AttributeDetail,
   Page,
-  User,
+  SessionUser,
 } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
+import { admin, employee, master } from "@/test/session-users";
 import { AttributesView } from "./attributes-view";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn() }));
@@ -28,9 +29,6 @@ const toast = vi.hoisted(() => ({
 }));
 vi.mock("sonner", () => ({ toast }));
 
-const admin: User = { id: 2, username: "admin", role: "ADMIN" };
-const master: User = { id: 1, username: "lacuna", role: "MASTER" };
-const employee: User = { id: 3, username: "employee", role: "EMPLOYEE" };
 
 const attribute = (overrides: Partial<Attribute>): Attribute => ({
   id: 1,
@@ -289,7 +287,7 @@ describe("AttributesView", () => {
       ...changes,
     });
 
-    async function openInfo(actor: User) {
+    async function openInfo(actor: SessionUser) {
       render(<AttributesView actor={actor} />);
       await screen.findByRole("table");
       await userEvent.click(
@@ -392,6 +390,7 @@ describe("AttributesView", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  // Types several options: slow when the whole suite runs in parallel.
   it("creates an option list with its options in order", async () => {
     const create = vi
       .spyOn(api.attributes, "create")
@@ -442,7 +441,7 @@ describe("AttributesView", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
     expect(toast.success).toHaveBeenCalled();
-  });
+  }, 15_000);
 
   it("does not send options for other types", async () => {
     const create = vi

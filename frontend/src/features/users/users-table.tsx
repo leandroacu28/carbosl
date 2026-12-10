@@ -9,8 +9,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ROLE_LABELS } from "@/features/auth/role-labels";
-import type { ManagedUser, User } from "@/lib/api/types";
-import { canEditUser, canToggleUserStatus } from "./permissions";
+import type { ManagedUser } from "@/lib/api/types";
+import {
+  canEditUser,
+  canToggleUserStatus,
+  type UserActor,
+} from "./permissions";
 
 const ACTIONS_COLUMN = "Acciones";
 const COLUMNS = [
@@ -19,6 +23,7 @@ const COLUMNS = [
   "DNI",
   "Usuario",
   "Rol",
+  "Perfil de permisos",
   "Estado",
   "Creado por",
   ACTIONS_COLUMN,
@@ -28,7 +33,7 @@ const STICKY_ACTIONS = "sticky right-0 border-l bg-card text-center";
 const MISSING = "—";
 
 interface UsersTableProps {
-  actor: User;
+  actor: UserActor;
   users: ManagedUser[];
   busy: boolean;
   onEdit: (user: ManagedUser, trigger: HTMLElement) => void;
@@ -77,6 +82,14 @@ export function UsersTable({
               <TextCell value={user.dni} />
               <TextCell value={user.username} />
               <TableCell>{ROLE_LABELS[user.role]}</TableCell>
+              <TextCell
+                value={
+                  user.permissionProfile &&
+                  (user.permissionProfile.isActive
+                    ? user.permissionProfile.name
+                    : `${user.permissionProfile.name} (inactivo)`)
+                }
+              />
               <TableCell>
                 <Badge variant={user.isActive ? "success" : "destructive"}>
                   {user.isActive ? "Activo" : "Inactivo"}

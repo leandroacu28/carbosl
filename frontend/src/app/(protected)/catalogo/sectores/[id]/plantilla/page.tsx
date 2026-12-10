@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 
+import { Forbidden } from "@/components/forbidden";
 import { SectorTemplateView } from "@/features/catalog/sector-template-view";
+import { can } from "@/lib/access";
 import { getSession } from "@/lib/api/server";
 
 export const metadata: Metadata = { title: "Plantilla del sector" };
@@ -25,6 +27,9 @@ export default async function SectorTemplatePage({
   }
   if (session.status === "unavailable") {
     return null;
+  }
+  if (!can(session.user, "SECTORS", "READ")) {
+    return <Forbidden />;
   }
   return <SectorTemplateView actor={session.user} sectorId={Number(id)} />;
 }

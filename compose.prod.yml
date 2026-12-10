@@ -1,0 +1,21 @@
+services:
+  app:
+    image: ${APP_IMAGE:-ghcr.io/leandroacu28/carbosl}:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRES_IN_SECONDS: ${JWT_EXPIRES_IN_SECONDS:-28800}
+      # Empty values would fail validation, so unset ones fall back to the API defaults.
+      INIT_MASTER_USERNAME: ${INIT_MASTER_USERNAME:-lacuna}
+      INIT_MASTER_PASSWORD: ${INIT_MASTER_PASSWORD:-demo}
+    ports:
+      - "${PORT:-3000}:3000"
+    networks:
+      - db
+
+networks:
+  db:
+    name: ${DB_NETWORK_NAME:-equinoccio}
+    external: true

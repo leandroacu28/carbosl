@@ -1,10 +1,11 @@
 "use client";
 
-import { InfoIcon } from "lucide-react";
+import { FileTextIcon, FlaskConicalIcon, InfoIcon } from "lucide-react";
 import Link from "next/link";
 
 import { ListFooter } from "@/components/list/list-footer";
 import { ListSkeleton } from "@/components/list/list-parts";
+import { Measure } from "@/components/measure";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ import type {
   SelectorResult,
   SelectorValue,
 } from "@/lib/api/types";
+import { cn } from "@/lib/utils";
 import {
   isPageSize,
   SELECTOR_PAGE_SIZES,
@@ -54,16 +56,24 @@ function attributeInfo(facets: SelectorFacets): Map<number, AttributeInfo> {
     ),
     ...facets.options.map(
       (facet) =>
-        [facet.attribute.id, { name: facet.attribute.name, unit: null }] as const,
+        [
+          facet.attribute.id,
+          { name: facet.attribute.name, unit: null },
+        ] as const,
     ),
   ]);
 }
 
-/** As printed on the sheet: "1870 ºC", "> 99 %", "cerámica". */
-function formatValue(value: SelectorValue, unit: string | null): string {
+/** As printed on the sheet: "1870 °C", "> 99 %", "cerámica". */
+function ValueText({
+  value,
+  unit,
+}: {
+  value: SelectorValue;
+  unit: string | null;
+}) {
   if (value.option) return value.option.value;
-  const text = value.text ?? "";
-  return unit && text.trim() !== "--" ? `${text} ${unit}` : text;
+  return <Measure value={value.text ?? ""} unit={unit} />;
 }
 
 /** "1 producto quedó afuera…" or "3 productos quedaron afuera…". */
@@ -128,25 +138,25 @@ export function SelectorResults({
           </Button>
         </Alert>
       )}
-      {result === null
-        ? error === null &&
-          invalid === null && <ListSkeleton label="Buscando productos…" />
-        : (
-            <Results
-              result={result}
-              // After a failed search, these are the results of an earlier one.
-              stale={error !== null || invalid !== null}
-              loading={loading}
-              filtered={filtered}
-            />
-          )}
-      {result !== null && result.total > 0 && (
-        <Pager
-          total={result.total}
-          paging={state.paging}
+      {result === null ? (
+        error === null &&
+        invalid === null && <ListSkeleton label="Buscando productos…" />
+      ) : (
+        <Results
+          result={result}
+          // After a failed search, these are the results of an earlier one.
+          stale={error !== null || invalid !== null}
           loading={loading}
-          onPage={onPage}
-          onPageSize={state.changePageSize}
+          filtered={filtered}
+          footer={
+            <Pager
+              total={result.total}
+              paging={state.paging}
+              loading={loading}
+              onPage={onPage}
+              onPageSize={state.changePageSize}
+            />
+          }
         />
       )}
     </div>
@@ -158,15 +168,20 @@ function Results({
   stale,
   loading,
   filtered,
+  footer,
 }: {
   result: SelectorResult;
   stale: boolean;
   loading: boolean;
   filtered: boolean;
+  /** The paginator, shown in the same block as the products. */
+  footer: React.ReactNode;
 }) {
   const attributes = attributeInfo(result.facets);
   const dimensions = dimensionInfo(result.facets);
-  const notes = result.excludedForMissingData.filter((entry) => entry.count > 0);
+  const notes = result.excludedForMissingData.filter(
+    (entry) => entry.count > 0,
+  );
   const range = shownRange(result);
 
   return (
@@ -205,16 +220,20 @@ function Results({
             : "Aún no hay productos."}
         </div>
       ) : (
-        <ul aria-label="Productos que cumplen" className="flex flex-col gap-3">
-          {result.items.map((item) => (
-            <ResultCard
-              key={item.id}
-              item={item}
-              attributes={attributes}
-              dimensions={dimensions}
-            />
-          ))}
-        </ul>
+        // One block for the products and their paginator, like the catalog lists.
+        <div className="overflow-hidden rounded-xl border bg-card">
+          <ul aria-label="Productos que cumplen" className="divide-y">
+            {result.items.map((item) => (
+              <ResultCard
+                key={item.id}
+                item={item}
+                attributes={attributes}
+                dimensions={dimensions}
+              />
+            ))}
+          </ul>
+          <div className="border-t">{footer}</div>
+        </div>
       )}
     </div>
   );
@@ -238,7 +257,6 @@ function Pager({
   return (
     <ListFooter
       id="selector"
-      className="rounded-xl border bg-card"
       total={total}
       nouns={["producto", "productos"]}
       page={paging.page}
@@ -254,6 +272,19 @@ function Pager({
   );
 }
 
+type ItemTag = SelectorItem["tags"][number];
+
+/** Tags split by dimension, keeping the order the API sends them in. */
+function groupTags(tags: ItemTag[]): [number, ItemTag[]][] {
+  const groups = new Map<number, ItemTag[]>();
+  for (const tag of tags) {
+    const group = groups.get(tag.dimensionId);
+    if (group) group.push(tag);
+    else groups.set(tag.dimensionId, [tag]);
+  }
+  return [...groups];
+}
+
 function ResultCard({
   item,
   attributes,
@@ -263,29 +294,48 @@ function ResultCard({
   attributes: Map<number, AttributeInfo>;
   dimensions: Map<number, DimensionInfo>;
 }) {
+  const headingId = `selector-item-${item.id}`;
   return (
-    <li className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-md">
-      <article aria-labelledby={`selector-item-${item.id}`}>
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id={`selector-item-${item.id}`} className="font-medium">
-            <Link
-              href={`/catalogo/productos/${item.id}`}
-              className="underline-offset-4 hover:underline"
+    <li className="p-4 transition-colors hover:bg-muted/40">
+      <article aria-labelledby={headingId}>
+        {/* Plate header: where the product sits, its name, then its stamps. */}
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          <div className="min-w-0">
+            <p className="font-mono text-[11px] tracking-wider text-muted-foreground uppercase">
+              {item.sector.name} / {item.category.name}
+            </p>
+            <h2 id={headingId} className="mt-0.5 font-medium">
+              <Link
+                href={`/catalogo/productos/${item.id}`}
+                className="underline-offset-4 hover:underline"
+              >
+                {item.name}
+              </Link>
+            </h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={cn(
+                "rounded border px-1.5 py-0.5 font-mono text-[11px] tracking-wide uppercase",
+                item.currentRevision
+                  ? "border-border text-muted-foreground"
+                  : "border-dashed border-border bg-muted text-muted-foreground",
+              )}
             >
-              {item.name}
-            </Link>
-          </h2>
-          <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-            {item.code}
-          </span>
+              {item.currentRevision
+                ? `Rev.${item.currentRevision.number} · ${formatDate(item.currentRevision.date)}`
+                : "Sin ficha"}
+            </span>
+            {/* The formula code is what the advisor quotes, so it stands out. */}
+            <span
+              title="Código de fórmula"
+              className="inline-flex items-center gap-1.5 rounded-md border border-primary/25 bg-primary/10 px-2 py-1 text-sm text-primary dark:border-primary/40 dark:bg-primary/20"
+            >
+              <FlaskConicalIcon aria-hidden="true" className="size-4" />
+              <span className="font-medium">Fórmula {item.code}</span>
+            </span>
+          </div>
         </div>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {item.sector.name} › {item.category.name}
-          {" · "}
-          {item.currentRevision
-            ? `Rev.${item.currentRevision.number} · ${formatDate(item.currentRevision.date)}`
-            : "Sin ficha técnica"}
-        </p>
         {item.values.length > 0 && (
           <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
             {item.values.map((value) => {
@@ -296,7 +346,7 @@ function ResultCard({
                     {attribute ? formula(attribute.name) : "Atributo"}:
                   </dt>
                   <dd className="font-medium">
-                    {formatValue(value, attribute?.unit ?? null)}
+                    <ValueText value={value} unit={attribute?.unit ?? null} />
                   </dd>
                 </div>
               );
@@ -304,29 +354,63 @@ function ResultCard({
           </dl>
         )}
         {item.tags.length > 0 && (
-          <ul aria-label="Clasificación" className="mt-3 flex flex-wrap gap-1.5">
-            {item.tags.map((tag) => {
-              const dimension = dimensions.get(tag.dimensionId);
+          <div
+            role="group"
+            aria-label="Clasificación"
+            className="mt-3 flex flex-col gap-1.5"
+          >
+            {groupTags(item.tags).map(([dimensionId, tags]) => {
+              const dimension = dimensions.get(dimensionId);
+              const labelId = `${headingId}-dimension-${dimensionId}`;
               return (
-                <li key={tag.id}>
-                  <Badge
-                    variant="outline"
-                    className={dimension?.tone}
-                    title={
-                      dimension ? `${dimension.name}: ${tag.name}` : undefined
-                    }
+                <div
+                  key={dimensionId}
+                  className="grid grid-cols-1 items-baseline gap-x-3 gap-y-1 sm:grid-cols-[10.5rem_minmax(0,1fr)]"
+                >
+                  <span
+                    id={labelId}
+                    className="font-mono text-[11px] tracking-wider text-muted-foreground uppercase"
                   >
-                    {/* The color alone does not say the dimension. */}
-                    {dimension && (
-                      <span className="sr-only">{dimension.name}: </span>
-                    )}
-                    {tag.name}
-                  </Badge>
-                </li>
+                    {dimension?.name ?? "Otras"}
+                  </span>
+                  <ul aria-labelledby={labelId} className="flex flex-wrap gap-1.5">
+                    {tags.map((tag) => (
+                      <li key={tag.id}>
+                        <Badge
+                          variant="outline"
+                          className={dimension?.tone}
+                          title={
+                            dimension
+                              ? `${dimension.name}: ${tag.name}`
+                              : undefined
+                          }
+                        >
+                          {tag.name}
+                        </Badge>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               );
             })}
-          </ul>
+          </div>
         )}
+        <div className="mt-3 flex justify-end border-t border-dashed pt-3">
+          <Button
+            variant="outline"
+            size="sm"
+            asChild
+            className="h-auto gap-1.5 rounded-md px-2 py-1 text-sm [&_svg]:size-4"
+          >
+            <Link
+              href={`/catalogo/productos/${item.id}`}
+              aria-label={`Ficha técnica de ${item.name}`}
+            >
+              <FileTextIcon aria-hidden="true" />
+              Ficha técnica
+            </Link>
+          </Button>
+        </div>
       </article>
     </li>
   );

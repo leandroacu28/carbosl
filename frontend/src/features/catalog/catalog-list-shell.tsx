@@ -4,6 +4,7 @@ import { PlusIcon, SearchIcon, XIcon } from "lucide-react";
 
 import { ListFooter } from "@/components/list/list-footer";
 import { ListSkeleton } from "@/components/list/list-parts";
+import { PageEyebrow } from "@/components/page-eyebrow";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,6 +27,8 @@ interface ListState<T> {
 interface CatalogListShellProps<T> {
   /** Prefix for element ids. */
   id: string;
+  /** Path of the list's section, for the eyebrow above the title. */
+  section: string;
   title: string;
   /** Singular and plural, lowercase: ["sector", "sectores"]. */
   nouns: readonly [string, string];
@@ -53,6 +56,7 @@ interface CatalogListShellProps<T> {
 /** Title, filters, table and pagination of a catalog list. */
 export function CatalogListShell<T>({
   id,
+  section,
   title,
   nouns,
   list,
@@ -71,8 +75,11 @@ export function CatalogListShell<T>({
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <PageEyebrow section={section} />
+          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+        </div>
         {create && (
           <Button
             ref={createRef}
@@ -94,7 +101,7 @@ export function CatalogListShell<T>({
           <Input
             ref={searchRef}
             type="search"
-            className="h-9 pl-8"
+            className="h-9 bg-card pl-8"
             aria-label={search.label}
             placeholder={search.placeholder}
             autoComplete="off"

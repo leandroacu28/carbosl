@@ -10,8 +10,20 @@ import {
 } from "vitest";
 
 import { api, ApiError } from "@/lib/api/client";
-import type { Page, Sector, SectorDetail, User } from "@/lib/api/types";
+import type { Page, Sector, SectorDetail, SessionUser } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
+import { admin, employee, master, sessionUser } from "@/test/session-users";
+
+/** An EMPLOYEE whose profile only changes sectors. */
+const sectorEditor = sessionUser(
+  { id: 4, username: "editor", role: "EMPLOYEE" },
+  { SECTORS: "FULL" },
+);
+/** Changes every section but sectors, which it only reads. */
+const sectorReader = sessionUser(
+  { id: 5, username: "reader", role: "EMPLOYEE" },
+  { PRODUCTS: "FULL", CATEGORIES: "FULL", ATTRIBUTES: "FULL", USERS: "FULL" },
+);
 import { SectorsView } from "./sectors-view";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn() }));
@@ -23,9 +35,6 @@ const toast = vi.hoisted(() => ({
 }));
 vi.mock("sonner", () => ({ toast }));
 
-const master: User = { id: 1, username: "lacuna", role: "MASTER" };
-const admin: User = { id: 2, username: "admin", role: "ADMIN" };
-const employee: User = { id: 3, username: "employee", role: "EMPLOYEE" };
 
 const sector = (id: number, name: string, isActive = true): Sector => ({
   id,
@@ -331,7 +340,18 @@ describe("SectorsView status and information", () => {
     list = vi.spyOn(api.sectors, "list").mockResolvedValue(pageOf(rows));
   });
 
-  async function pick(actor: User, name: string, item: string) {
+  it.each([
+    [sectorEditor, true],
+    [sectorReader, false],
+  ])("offers to create sectors with FULL in Sectores (%o)", async (actor, shown) => {
+    render(<SectorsView actor={actor} />);
+    await screen.findByRole("table");
+    expect(
+      screen.queryAllByRole("button", { name: "Nuevo sector" }),
+    ).toHaveLength(shown ? 1 : 0);
+  });
+
+  async function pick(actor: SessionUser, name: string, item: string) {
     render(<SectorsView actor={actor} />);
     await screen.findByRole("table");
     await userEvent.click(
@@ -341,9 +361,12 @@ describe("SectorsView status and information", () => {
   }
 
   it.each([
-    [master, ["Editar","Información","Dar de baja","Plantilla"]],
-    [admin, ["Editar","Información","Dar de baja","Plantilla"]],
-    [employee, ["Información","Plantilla"]],
+    [master, ["Editar","Plantilla", "Información", "Dar de baja"]],
+    [admin, ["Editar","Plantilla", "Información", "Dar de baja"]],
+    [employee, ["Plantilla", "Información"]],
+    // FULL in Sectores is what counts, not the role nor other sections.
+    [sectorEditor, ["Editar", "Plantilla", "Información", "Dar de baja"]],
+    [sectorReader, ["Plantilla", "Información"]],
   ])("offers the row actions by role (%o)", async (actor, items) => {
     render(<SectorsView actor={actor} />);
     await screen.findByRole("table");
@@ -442,7 +465,7 @@ describe("SectorsView status and information", () => {
       ...changes,
     });
 
-    async function openInfo(actor: User) {
+    async function openInfo(actor: SessionUser) {
       await pick(actor, "Preformados", "Información");
       return within(await screen.findByRole("dialog"));
     }

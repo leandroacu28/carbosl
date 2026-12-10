@@ -6,13 +6,13 @@ import { toast } from "sonner";
 
 import { usePagedList } from "@/hooks/use-paged-list";
 import { useSessionExpired } from "@/hooks/use-session-expired";
+import { type Access, can } from "@/lib/access";
 import { api, ApiError, UNAVAILABLE_MESSAGE } from "@/lib/api/client";
-import type { ListSectorsParams, Sector, User } from "@/lib/api/types";
+import type { ListSectorsParams, Sector } from "@/lib/api/types";
 import { AuditInfoDialog } from "./audit-info-dialog";
 import { CatalogFormDialog } from "./catalog-form-dialog";
 import { CatalogListShell } from "./catalog-list-shell";
 import { CatalogTable } from "./catalog-table";
-import { canEditCatalog } from "./permissions";
 import { StatusFilter } from "./status-filter";
 import { useEditor } from "./use-editor";
 
@@ -37,13 +37,13 @@ const templateLink = (sector: Sector) => [
 // Status changes report in the corner opposite the global notifications.
 const STATUS_TOAST_POSITION = "bottom-right";
 
-export function SectorsView({ actor }: { actor: User }) {
+export function SectorsView({ actor }: { actor: Access }) {
   const list = usePagedList(INITIAL, api.sectors.list);
   const editor = useEditor<Sector>();
   // Read-only details; every role can open them.
   const info = useEditor<Sector>();
   const searchRef = useRef<HTMLInputElement>(null);
-  const canEdit = canEditCatalog(actor.role);
+  const canEdit = can(actor, "SECTORS", "FULL");
   const handleSessionExpired = useSessionExpired();
   const { isActive } = list.filter;
 
@@ -94,6 +94,7 @@ export function SectorsView({ actor }: { actor: User }) {
     <>
       <CatalogListShell
         id="sectors"
+        section="/catalogo/sectores"
         title="Sectores"
         nouns={["sector", "sectores"]}
         list={list}

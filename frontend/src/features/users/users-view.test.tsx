@@ -16,8 +16,18 @@ import {
 } from "vitest";
 
 import { api, ApiError } from "@/lib/api/client";
-import type { ManagedUser, Role, User, UserPage } from "@/lib/api/types";
+import type {
+  ManagedUser,
+  Role,
+  SessionUser,
+  UserPage,
+} from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
+import {
+  admin,
+  master,
+  sessionUser,
+} from "@/test/session-users";
 import { UsersView } from "./users-view";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn() }));
@@ -29,8 +39,9 @@ const toast = vi.hoisted(() => ({
 }));
 vi.mock("sonner", () => ({ toast }));
 
-const master: User = { id: 1, username: "lacuna", role: "MASTER" };
-const admin: User = { id: 2, username: "admin", role: "ADMIN" };
+
+const SALES = { id: 5, name: "Ventas" };
+const STOCK = { id: 6, name: "Depósito" };
 
 function managed(id: number, username: string, role: Role): ManagedUser {
   return {
@@ -45,6 +56,8 @@ function managed(id: number, username: string, role: Role): ManagedUser {
     updatedAt: "2026-11-30T12:00:00.000Z",
     creator: { id: 1, username: "creator" },
     updater: null,
+    permissionProfile:
+      role === "EMPLOYEE" ? { ...SALES, isActive: true } : null,
   };
 }
 
@@ -69,6 +82,7 @@ const pageOf = (items: ManagedUser[], total = items.length): UserPage => ({
 
 describe("UsersView", () => {
   let list: MockInstance<typeof api.users.list>;
+  let profiles: MockInstance<typeof api.users.assignableProfiles>;
 
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -82,9 +96,12 @@ describe("UsersView", () => {
       mock.mockReset();
     }
     list = vi.spyOn(api.users, "list").mockResolvedValue(pageOf(rows));
+    profiles = vi
+      .spyOn(api.users, "assignableProfiles")
+      .mockResolvedValue([SALES, STOCK]);
   });
 
-  async function open(actor: User, username?: string) {
+  async function open(actor: SessionUser, username?: string) {
     render(<UsersView actor={actor} />);
     await screen.findByRole("table");
     await userEvent.click(
@@ -107,8 +124,8 @@ describe("UsersView", () => {
 
       const role = await screen.findByText("Maestro", { selector: "td" });
       const row = role.closest("tr")!;
-      // Name, last name, DNI and creator are missing.
-      expect(within(row).getAllByText("—")).toHaveLength(4);
+      // Name, last name, DNI, profile and creator are missing.
+      expect(within(row).getAllByText("—")).toHaveLength(5);
       expect(list).toHaveBeenCalledWith(
         { page: 1, pageSize: 20, search: "" },
         expect.any(AbortSignal),
@@ -273,7 +290,7 @@ describe("UsersView", () => {
   });
 
   describe("row actions", () => {
-    async function menuItems(actor: User, username: string) {
+    async function menuItems(actor: SessionUser, username: string) {
       render(<UsersView actor={actor} />);
       await screen.findByRole("table");
       await userEvent.click(
@@ -285,7 +302,7 @@ describe("UsersView", () => {
         .map((item) => item.textContent);
     }
 
-    async function pick(actor: User, username: string, item: string) {
+    async function pick(actor: SessionUser, username: string, item: string) {
       render(<UsersView actor={actor} />);
       await screen.findByRole("table");
       await userEvent.click(
@@ -294,7 +311,7 @@ describe("UsersView", () => {
       await userEvent.click(await screen.findByRole("menuitem", { name: item }));
     }
 
-    it.each<[User, string, string[]]>([
+    it.each<[SessionUser, string, string[]]>([
       [master, "employee", ["Editar", "Información", "Dar de baja"]],
       [master, "admin", ["Editar", "Información", "Dar de baja"]],
       // The own status is locked.
@@ -439,6 +456,10 @@ describe("UsersView", () => {
       await userEvent.type(form.getByLabelText("DNI"), "30.123.456");
       await userEvent.type(form.getByLabelText("Usuario"), " Ana.P ");
       await userEvent.type(form.getByLabelText("Contraseña"), " secret-1 ");
+      await userEvent.selectOptions(
+        form.getByLabelText("Perfil de permisos"),
+        await form.findByRole("option", { name: "Ventas" }),
+      );
     }
     const save = (form: Awaited<ReturnType<typeof open>>) =>
       userEvent.click(form.getByRole("button", { name: "Guardar" }));
@@ -478,6 +499,7 @@ describe("UsersView", () => {
         username: "ana.p",
         password: " secret-1 ",
         role: "EMPLOYEE",
+        permissionProfileId: 5,
         isActive: true,
       });
       expect(toast.success).toHaveBeenCalled();
@@ -496,7 +518,9 @@ describe("UsersView", () => {
     ])("offers only assignable roles", async (actor, labels) => {
       const form = await open(actor);
       expect(
-        form.getAllByRole("option").map((option) => option.textContent),
+        within(form.getByLabelText("Rol"))
+          .getAllByRole("option")
+          .map((option) => option.textContent),
       ).toEqual(labels);
     });
 
@@ -602,6 +626,291 @@ describe("UsersView", () => {
       await userEvent.type(form.getByLabelText("Nombre"), "x");
       await userEvent.click(form.getByRole("button", { name: "Guardar" }));
       await waitFor(() => expect(router.replace).toHaveBeenCalled());
+    });
+  });
+
+  describe("permission profile", () => {
+    const profileSelect = (form: Awaited<ReturnType<typeof open>>) =>
+      form.getByRole("combobox", { name: "Perfil de permisos" });
+    const optionNames = (select: HTMLElement) =>
+      within(select)
+        .getAllByRole("option")
+        .map((option) => option.textContent);
+
+    /** An EMPLOYEE that manages users, with the levels of "Ventas". */
+    const manager = sessionUser(
+      { id: 3, username: "employee", role: "EMPLOYEE" },
+      { USERS: "FULL" },
+    );
+    const colleague = managed(4, "colega", "EMPLOYEE");
+
+    it("shows the profile of each user in the list", async () => {
+      render(<UsersView actor={master} />);
+      const cell = await screen.findByRole("cell", { name: "Ventas" });
+      expect(
+        within(cell.closest("tr")!).getByText("employee"),
+      ).toBeInTheDocument();
+    });
+
+    it("asks for a profile only for EMPLOYEE", async () => {
+      const create = vi
+        .spyOn(api.users, "create")
+        .mockResolvedValue(managed(9, "ana.p", "ADMIN"));
+      const form = await open(master);
+      const select = profileSelect(form);
+      await waitFor(() =>
+        expect(optionNames(select)).toEqual([
+          "Seleccione un perfil",
+          "Ventas",
+          "Depósito",
+        ]),
+      );
+      expect(profiles).toHaveBeenCalledWith(expect.any(AbortSignal));
+
+      await userEvent.selectOptions(form.getByLabelText("Rol"), "ADMIN");
+      expect(
+        form.queryByLabelText("Perfil de permisos"),
+      ).not.toBeInTheDocument();
+      await userEvent.type(form.getByLabelText("Nombre"), "Ana");
+      await userEvent.type(form.getByLabelText("Apellido"), "Pérez");
+      await userEvent.type(form.getByLabelText("DNI"), "30123456");
+      await userEvent.type(form.getByLabelText("Usuario"), "ana.p");
+      await userEvent.type(form.getByLabelText("Contraseña"), "secret-12");
+      await userEvent.click(form.getByRole("button", { name: "Guardar" }));
+      await waitFor(() => expect(create).toHaveBeenCalled());
+      expect(create.mock.calls[0][0]).not.toHaveProperty(
+        "permissionProfileId",
+        expect.anything(),
+      );
+    });
+
+    it("requires a profile for an EMPLOYEE", async () => {
+      const create = vi.spyOn(api.users, "create");
+      const form = await open(master);
+      await userEvent.click(form.getByRole("button", { name: "Guardar" }));
+      expect(
+        await form.findByText("Seleccione un perfil de permisos."),
+      ).toBeInTheDocument();
+      expect(profileSelect(form)).toBeInvalid();
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("keeps an inactive current profile, marked as such", async () => {
+      list.mockResolvedValue(
+        pageOf([
+          {
+            ...colleague,
+            permissionProfile: { id: 9, name: "Antiguo", isActive: false },
+          },
+        ]),
+      );
+      const update = vi.spyOn(api.users, "update").mockResolvedValue(colleague);
+      const form = await open(admin, "colega");
+      const select = profileSelect(form);
+      expect(
+        form.getByRole("option", { name: "Antiguo (inactivo)" }),
+      ).toBeInTheDocument();
+      expect(select).toHaveValue("9");
+      expect(
+        form.getByText(/El perfil actual está inactivo/),
+      ).toBeInTheDocument();
+
+      await form.findByRole("option", { name: "Depósito" });
+      await userEvent.selectOptions(select, "6");
+      await userEvent.click(form.getByRole("button", { name: "Guardar" }));
+      await waitFor(() =>
+        expect(update).toHaveBeenCalledWith(4, { permissionProfileId: 6 }),
+      );
+    });
+
+    it("marks an active profile by what the API says, not by the list", async () => {
+      // An active profile is never shown as inactive, even before the list
+      // of assignable ones arrives.
+      profiles.mockReturnValue(new Promise(() => {}));
+      const form = await open(admin, "employee");
+      expect(profileSelect(form)).toHaveValue("5");
+      expect(form.getByRole("option", { name: "Ventas" })).toBeInTheDocument();
+      expect(
+        form.queryByText(/El perfil actual está inactivo/),
+      ).not.toBeInTheDocument();
+      expect(
+        form.getByRole("option", { name: "Cargando perfiles…" }),
+      ).toBeDisabled();
+    });
+
+    it("offers a retry when the profiles cannot load", async () => {
+      profiles
+        .mockRejectedValueOnce(new ApiError(503, "Sin base de datos."))
+        .mockResolvedValue([SALES, STOCK]);
+      const form = await open(master);
+      await userEvent.click(
+        await form.findByRole("button", { name: "Reintentar" }),
+      );
+      expect(
+        await form.findByRole("option", { name: "Depósito" }),
+      ).toBeInTheDocument();
+    });
+
+    it.each([
+      new ApiError(
+        400,
+        "El perfil de permisos no existe o está inactivo.",
+        "permissionProfileId",
+      ),
+      new ApiError(
+        403,
+        "No puede asignar un perfil de permisos con más permisos que los suyos.",
+        "permissionProfileId",
+      ),
+    ])("attaches a rejected profile to its field (%s)", async (error) => {
+      vi.spyOn(api.users, "update").mockRejectedValue(error);
+      const form = await open(admin, "employee");
+      await form.findByRole("option", { name: "Depósito" });
+      await userEvent.selectOptions(profileSelect(form), "6");
+      await userEvent.click(form.getByRole("button", { name: "Guardar" }));
+      expect(await form.findByText(error.message)).toBeInTheDocument();
+      expect(profileSelect(form)).toBeInvalid();
+      expect(
+        form.queryByText("No se pudo guardar el usuario"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("locks the own profile", async () => {
+      list.mockResolvedValue(pageOf([managed(3, "employee", "EMPLOYEE")]));
+      const form = await open(manager, "employee");
+      const field = form.getByLabelText("Perfil de permisos");
+      expect(field).toHaveAttribute("readonly");
+      expect(field).toHaveValue("Ventas");
+      expect(field).toHaveAccessibleDescription(
+        "No puede modificar su propio usuario, rol, estado ni perfil de permisos.",
+      );
+      expect(profiles).not.toHaveBeenCalled();
+    });
+
+    it("shows no profile on the own MASTER or ADMIN account", async () => {
+      const form = await open(admin, "admin");
+      expect(
+        form.queryByLabelText("Perfil de permisos"),
+      ).not.toBeInTheDocument();
+      expect(profiles).not.toHaveBeenCalled();
+    });
+
+    it("lets an EMPLOYEE manager pick among the profiles it may assign", async () => {
+      // The API leaves out the profiles stronger than the actor.
+      profiles.mockResolvedValue([SALES]);
+      list.mockResolvedValue(pageOf([colleague]));
+      const create = vi
+        .spyOn(api.users, "create")
+        .mockResolvedValue(managed(9, "ana.p", "EMPLOYEE"));
+      const form = await open(manager);
+      const select = profileSelect(form);
+      await waitFor(() =>
+        expect(optionNames(select)).toEqual(["Seleccione un perfil", "Ventas"]),
+      );
+      expect(
+        within(form.getByLabelText("Rol"))
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual(["Empleado"]);
+
+      await userEvent.type(form.getByLabelText("Nombre"), "Ana");
+      await userEvent.type(form.getByLabelText("Apellido"), "Pérez");
+      await userEvent.type(form.getByLabelText("DNI"), "30123456");
+      await userEvent.type(form.getByLabelText("Usuario"), "ana.p");
+      await userEvent.type(form.getByLabelText("Contraseña"), "secret-12");
+      await userEvent.selectOptions(select, "5");
+      await userEvent.click(form.getByRole("button", { name: "Guardar" }));
+      await waitFor(() =>
+        expect(create).toHaveBeenCalledWith(
+          expect.objectContaining({ role: "EMPLOYEE", permissionProfileId: 5 }),
+        ),
+      );
+    });
+
+    it("shows a profile stronger than the actor without offering to change it", async () => {
+      profiles.mockResolvedValue([SALES]);
+      list.mockResolvedValue(
+        pageOf([
+          { ...colleague, permissionProfile: { ...STOCK, isActive: true } },
+        ]),
+      );
+      const form = await open(manager, "colega");
+      const field = await form.findByRole("textbox", {
+        name: "Perfil de permisos",
+      });
+      expect(field).toHaveAttribute("readonly");
+      expect(field).toHaveValue("Depósito");
+      expect(field).toHaveAccessibleDescription(
+        "Este perfil tiene permisos que usted no tiene, por lo que no puede cambiarlo.",
+      );
+    });
+  });
+
+  describe("with a permission profile", () => {
+    const viewer = (users: "READ" | "FULL") =>
+      sessionUser({ id: 3, username: "employee", role: "EMPLOYEE" }, { USERS: users });
+
+    beforeEach(() => {
+      list.mockResolvedValue(
+        pageOf([managed(3, "employee", "EMPLOYEE"), managed(4, "colega", "EMPLOYEE")]),
+      );
+    });
+
+    it("only reads the users at READ", async () => {
+      render(<UsersView actor={viewer("READ")} />);
+      await screen.findByRole("table");
+      expect(
+        screen.queryByRole("button", { name: "Nuevo usuario" }),
+      ).not.toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Acciones de colega" }),
+      );
+      const menu = await screen.findByRole("menu");
+      expect(
+        within(menu)
+          .getAllByRole("menuitem")
+          .map((item) => item.textContent),
+      ).toEqual(["Información"]);
+    });
+
+    it("manages other employees at FULL", async () => {
+      render(<UsersView actor={viewer("FULL")} />);
+      await screen.findByRole("table");
+      expect(
+        screen.getByRole("button", { name: "Nuevo usuario" }),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Acciones de colega" }),
+      );
+      const menu = await screen.findByRole("menu");
+      expect(
+        within(menu)
+          .getAllByRole("menuitem")
+          .map((item) => item.textContent),
+      ).toEqual(["Editar", "Información", "Dar de baja"]);
+    });
+
+    it("reports a profile that outranks the actor with a toast", async () => {
+      vi.spyOn(api.users, "update").mockRejectedValue(
+        new ApiError(
+          403,
+          "No puede modificar a un empleado con más permisos que los suyos.",
+        ),
+      );
+      render(<UsersView actor={viewer("FULL")} />);
+      await screen.findByRole("table");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Acciones de colega" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "Dar de baja" }),
+      );
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith(
+          "No puede modificar a un empleado con más permisos que los suyos.",
+          { position: "bottom-right" },
+        ),
+      );
     });
   });
 });

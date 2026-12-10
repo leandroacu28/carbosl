@@ -43,64 +43,64 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* Warm mineral neutrals with a steel-blue brand color. */
+/* Modern industrial: graphite and steel neutrals, refractory orange for the actions. */
 :root {
-  --background: oklch(0.99 0.002 70);
-  --foreground: oklch(0.2 0.008 60);
+  --background: oklch(0.975 0.003 250);
+  --foreground: oklch(0.21 0.012 255);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.2 0.008 60);
+  --card-foreground: oklch(0.21 0.012 255);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.008 60);
-  --primary: #243f50;
-  --primary-foreground: #f5f8fa;
-  --secondary: oklch(0.955 0.005 70);
-  --secondary-foreground: oklch(0.25 0.01 60);
-  --muted: oklch(0.955 0.005 70);
-  --muted-foreground: oklch(0.48 0.012 60);
-  --accent: oklch(0.945 0.012 60);
-  --accent-foreground: oklch(0.25 0.01 60);
-  --destructive: oklch(0.52 0.2 27);
-  --border: oklch(0.9 0.006 70);
-  --input: oklch(0.87 0.008 70);
-  --ring: #4f7d96;
-  --radius: 0.625rem;
-  --sidebar: #243f50;
-  --sidebar-foreground: #f5f8fa;
-  --sidebar-primary: #f5f8fa;
-  --sidebar-primary-foreground: #243f50;
-  --sidebar-accent: #35576b;
+  --popover-foreground: oklch(0.21 0.012 255);
+  --primary: #c2410c;
+  --primary-foreground: #ffffff;
+  --secondary: oklch(0.945 0.005 250);
+  --secondary-foreground: oklch(0.25 0.012 255);
+  --muted: oklch(0.955 0.004 250);
+  --muted-foreground: oklch(0.47 0.015 255);
+  --accent: oklch(0.955 0.025 55);
+  --accent-foreground: oklch(0.36 0.1 42);
+  --destructive: oklch(0.5 0.2 22);
+  --border: oklch(0.9 0.006 250);
+  --input: oklch(0.86 0.008 250);
+  --ring: #ea580c;
+  --radius: 0.5rem;
+  --sidebar: #1b2026;
+  --sidebar-foreground: #e6e9ed;
+  --sidebar-primary: #f97316;
+  --sidebar-primary-foreground: #1b2026;
+  --sidebar-accent: #2a3139;
   --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: rgb(255 255 255 / 16%);
-  --sidebar-ring: #a9c6d6;
+  --sidebar-border: rgb(255 255 255 / 10%);
+  --sidebar-ring: #f97316;
 }
 
 .dark {
-  --background: oklch(0.17 0.005 60);
-  --foreground: oklch(0.96 0.004 70);
-  --card: oklch(0.21 0.006 60);
-  --card-foreground: oklch(0.96 0.004 70);
-  --popover: oklch(0.21 0.006 60);
-  --popover-foreground: oklch(0.96 0.004 70);
-  --primary: #35576b;
-  --primary-foreground: #ffffff;
-  --secondary: oklch(0.27 0.007 60);
-  --secondary-foreground: oklch(0.96 0.004 70);
-  --muted: oklch(0.27 0.007 60);
-  --muted-foreground: oklch(0.73 0.01 70);
-  --accent: oklch(0.29 0.012 55);
-  --accent-foreground: oklch(0.96 0.004 70);
-  --destructive: oklch(0.72 0.17 24);
-  --border: oklch(1 0 0 / 12%);
-  --input: oklch(1 0 0 / 18%);
-  --ring: #6f9db6;
-  --sidebar: #243f50;
-  --sidebar-foreground: #f5f8fa;
-  --sidebar-primary: #f5f8fa;
-  --sidebar-primary-foreground: #243f50;
-  --sidebar-accent: #35576b;
+  --background: oklch(0.165 0.008 255);
+  --foreground: oklch(0.95 0.004 250);
+  --card: oklch(0.21 0.009 255);
+  --card-foreground: oklch(0.95 0.004 250);
+  --popover: oklch(0.21 0.009 255);
+  --popover-foreground: oklch(0.95 0.004 250);
+  --primary: #ea580c;
+  --primary-foreground: #160d07;
+  --secondary: oklch(0.27 0.01 255);
+  --secondary-foreground: oklch(0.95 0.004 250);
+  --muted: oklch(0.26 0.01 255);
+  --muted-foreground: oklch(0.72 0.012 250);
+  --accent: oklch(0.3 0.045 48);
+  --accent-foreground: oklch(0.95 0.02 60);
+  --destructive: oklch(0.7 0.18 22);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 16%);
+  --ring: #f97316;
+  --sidebar: #12161a;
+  --sidebar-foreground: #e6e9ed;
+  --sidebar-primary: #f97316;
+  --sidebar-primary-foreground: #12161a;
+  --sidebar-accent: #232a31;
   --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: rgb(255 255 255 / 16%);
-  --sidebar-ring: #a9c6d6;
+  --sidebar-border: rgb(255 255 255 / 9%);
+  --sidebar-ring: #f97316;
 }
 
 @layer base {

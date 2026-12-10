@@ -11,9 +11,9 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { Role } from '@prisma/client';
+import { PermissionSection } from '@prisma/client';
 import type { AuthUser } from '../../common/auth-user';
-import { CurrentUser, Roles } from '../../common/decorators';
+import { CurrentUser, RequireSection } from '../../common/decorators';
 import type { Page } from '../../common/page-query.dto';
 import {
   CreateTagDimensionDto,
@@ -34,8 +34,8 @@ import {
 } from './tags.service';
 
 /**
- * Classification dimensions and their tags. Every signed-in user can read
- * them; MASTER and ADMIN edit them.
+ * Classification dimensions and their tags. Reading needs READ
+ * in TAGS and editing FULL.
  */
 @ApiTags('catalog')
 @Controller('tag-dimensions')
@@ -43,6 +43,7 @@ export class TagDimensionsController {
   constructor(private readonly tags: TagsService) {}
 
   @Get()
+  @RequireSection(PermissionSection.TAGS, 'READ')
   @Header('Cache-Control', 'no-store')
   list(@Query() query: ListTagDimensionsDto): Promise<TagDimensionView[]> {
     return this.tags.list(query);
@@ -50,19 +51,20 @@ export class TagDimensionsController {
 
   /** Takes every dimension in its new order. */
   @Put('order')
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.TAGS, 'FULL')
   reorder(@Body() dto: ReorderTagDimensionsDto): Promise<TagDimensionView[]> {
     return this.tags.reorderDimensions(dto);
   }
 
   @Get(':id')
+  @RequireSection(PermissionSection.TAGS, 'READ')
   @Header('Cache-Control', 'no-store')
   get(@Param('id', ParseIntPipe) id: number): Promise<TagDimensionView> {
     return this.tags.getDimension(id);
   }
 
   @Post()
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.TAGS, 'FULL')
   create(
     @CurrentUser() actor: AuthUser,
     @Body() dto: CreateTagDimensionDto,
@@ -71,7 +73,7 @@ export class TagDimensionsController {
   }
 
   @Patch(':id')
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.TAGS, 'FULL')
   update(
     @CurrentUser() actor: AuthUser,
     @Param('id', ParseIntPipe) id: number,
@@ -82,7 +84,7 @@ export class TagDimensionsController {
 
   /** Appends a tag to the dimension. Returns the dimension. */
   @Post(':id/tags')
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.TAGS, 'FULL')
   createTag(
     @CurrentUser() actor: AuthUser,
     @Param('id', ParseIntPipe) id: number,
@@ -93,7 +95,7 @@ export class TagDimensionsController {
 
   /** Takes every tag of the dimension in its new order. */
   @Put(':id/tags/order')
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.TAGS, 'FULL')
   reorderTags(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: ReorderTagsDto,
@@ -109,12 +111,14 @@ export class TagsController {
   constructor(private readonly tags: TagsService) {}
 
   @Get()
+  @RequireSection(PermissionSection.TAGS, 'READ')
   @Header('Cache-Control', 'no-store')
   list(@Query() query: ListTagsDto): Promise<Page<TagRowView>> {
     return this.tags.listTags(query);
   }
 
   @Get(':id')
+  @RequireSection(PermissionSection.TAGS, 'READ')
   @Header('Cache-Control', 'no-store')
   get(@Param('id', ParseIntPipe) id: number): Promise<TagDetailView> {
     return this.tags.getTag(id);
@@ -122,7 +126,7 @@ export class TagsController {
 
   /** Creates the tag; with dimensionName, also its new dimension. */
   @Post()
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.TAGS, 'FULL')
   create(
     @CurrentUser() actor: AuthUser,
     @Body() dto: CreateTagWithDimensionDto,
@@ -132,7 +136,7 @@ export class TagsController {
 
   /** Edits the tag; dimensionId or dimensionName moves it. */
   @Patch(':id')
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.TAGS, 'FULL')
   update(
     @CurrentUser() actor: AuthUser,
     @Param('id', ParseIntPipe) id: number,

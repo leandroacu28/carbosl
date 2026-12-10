@@ -7,6 +7,7 @@ import { AppModule } from '../src/app.module';
 import { APP_OPTIONS, setupApp } from '../src/app.setup';
 import { parseEnv } from '../src/config/env';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { LEGACY_EMPLOYEE_LEVELS, profileWith } from './permission-fixtures';
 
 const PASSWORD = 'correct-password';
 
@@ -23,12 +24,44 @@ interface Row {
   updatedAt: Date;
   creatorUserId: number | null;
   updaterUserId: number | null;
+  permissionProfileId: number | null;
 }
+
+interface Profile extends ReturnType<typeof profileWith> {
+  id: number;
+  name: string;
+}
+
+const LEGACY = 10;
+const INACTIVE = 11;
+const USER_MANAGER = 12;
+const SALES = 13;
 
 describe('Users HTTP API', () => {
   let app: NestExpressApplication;
   let passwordHash: string;
   let rows: Row[];
+  let profiles: Profile[];
+
+  const projectAll = (field: unknown, select: Record<string, unknown>): unknown =>
+    Array.isArray(field)
+      ? field.map((item: Record<string, unknown>) => project(item, select))
+      : project(field as Record<string, unknown>, select);
+  /** Only the selected keys, like Prisma; nested selects included. */
+  const project = (
+    value: Record<string, unknown>,
+    select: Record<string, unknown>,
+  ): object =>
+    Object.fromEntries(
+      Object.entries(select).map(([key, nested]) => {
+        const field = value[key];
+        const inner = (nested as { select?: Record<string, unknown> }).select;
+        return [
+          key,
+          inner && field ? projectAll(field, inner) : field,
+        ];
+      }),
+    );
 
   const pick = (row: Row, select?: Record<string, unknown>): object => {
     if (!select) return { ...row };
@@ -40,8 +73,10 @@ describe('Users HTTP API', () => {
       ...row,
       creator: reference(row.creatorUserId),
       updater: reference(row.updaterUserId),
+      permissionProfile:
+        profiles.find(({ id }) => id === row.permissionProfileId) ?? null,
     };
-    return Object.fromEntries(Object.keys(select).map((key) => [key, full[key]]));
+    return project(full, select);
   };
 
   const assertUnique = (id: number, data: Partial<Row>) => {
@@ -59,6 +94,38 @@ describe('Users HTTP API', () => {
   };
 
   const prisma = {
+    // Runs the callback on the same mock, like an interactive transaction.
+    $transaction: (write: (tx: object) => Promise<unknown>): Promise<unknown> =>
+      write(prisma),
+    /** The profile row locked with SELECT ... FOR UPDATE. */
+    $queryRaw: (_query: TemplateStringsArray, id: number) => {
+      const profile = profiles.find((candidate) => candidate.id === id);
+      return Promise.resolve(
+        profile ? [{ isActive: profile.isActive ? 1 : 0 }] : [],
+      );
+    },
+    permissionProfile: {
+      /** Only what assignableProfiles asks: active ones, by name. */
+      findMany: ({
+        where,
+        select,
+      }: {
+        where: { isActive: boolean };
+        select: Record<string, unknown>;
+      }) =>
+        Promise.resolve(
+          profiles
+            .filter(({ isActive }) => isActive === where.isActive)
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .map((profile) => project({ ...profile }, select)),
+        ),
+    },
+    profilePermission: {
+      findMany: ({ where }: { where: { profileId: number } }) =>
+        Promise.resolve(
+          profiles.find(({ id }) => id === where.profileId)?.permissions ?? [],
+        ),
+    },
     user: {
       findUnique: ({
         where,
@@ -90,11 +157,15 @@ describe('Users HTTP API', () => {
         where,
         data,
       }: {
-        where: { id: number; role: Role };
+        where: { id: number; role: Role; permissionProfileId?: number | null };
         data: Partial<Row>;
       }) => {
         const row = rows.find(
-          ({ id, role }) => id === where.id && role === where.role,
+          ({ id, role, permissionProfileId }) =>
+            id === where.id &&
+            role === where.role &&
+            (where.permissionProfileId === undefined ||
+              permissionProfileId === where.permissionProfileId),
         );
         if (!row) return Promise.resolve({ count: 0 });
         assertUnique(row.id, data);
@@ -119,6 +190,7 @@ describe('Users HTTP API', () => {
     updatedAt: new Date(0),
     creatorUserId: null,
     updaterUserId: null,
+    permissionProfileId: role === Role.EMPLOYEE ? LEGACY : null,
   });
 
   beforeAll(async () => {
@@ -126,6 +198,16 @@ describe('Users HTTP API', () => {
   });
 
   beforeEach(async () => {
+    profiles = [
+      { id: LEGACY, name: 'Empleado (heredado)', ...profileWith(LEGACY_EMPLOYEE_LEVELS) },
+      { id: INACTIVE, name: 'Inactivo', ...profileWith({ USERS: 'FULL' }, false) },
+      {
+        id: USER_MANAGER,
+        name: 'Personal',
+        ...profileWith({ ...LEGACY_EMPLOYEE_LEVELS, USERS: 'FULL' }),
+      },
+      { id: SALES, name: 'Ventas', ...profileWith({ PRODUCTS: 'FULL' }) },
+    ];
     rows = [
       newRow(1, 'lacuna', Role.MASTER),
       newRow(2, 'admin', Role.ADMIN),
@@ -182,6 +264,7 @@ describe('Users HTTP API', () => {
     username: ' Ana.Perez ',
     password: ' secret-1 ',
     role: 'EMPLOYEE',
+    permissionProfileId: LEGACY,
   };
 
   describe('access', () => {
@@ -261,6 +344,32 @@ describe('Users HTTP API', () => {
         updatedAt: '1970-01-01T00:00:00.000Z',
         creator: null,
         updater: null,
+        permissionProfile: null,
+      });
+    });
+
+    it('names the profile of an employee', async () => {
+      const response = await http()
+        .get('/api/users/3')
+        .set('Cookie', await login('admin'))
+        .expect(200);
+      expect(response.body).toMatchObject({
+        permissionProfile: {
+          id: LEGACY,
+          name: 'Empleado (heredado)',
+          isActive: true,
+        },
+      });
+    });
+
+    it('tells whether the profile is inactive', async () => {
+      rows[2]!.permissionProfileId = INACTIVE;
+      const response = await http()
+        .get('/api/users/3')
+        .set('Cookie', await login('admin'))
+        .expect(200);
+      expect(response.body).toMatchObject({
+        permissionProfile: { id: INACTIVE, name: 'Inactivo', isActive: false },
       });
     });
 
@@ -287,6 +396,7 @@ describe('Users HTTP API', () => {
         isActive: true,
         creator: { id: 2, username: 'admin' },
         updater: null,
+        permissionProfile: { id: LEGACY, name: 'Empleado (heredado)' },
       });
       expect(response.body).not.toHaveProperty('passwordHash');
       // The password is stored exactly as sent.
@@ -313,6 +423,14 @@ describe('Users HTTP API', () => {
       { creatorUserId: 1 },
       { updaterUserId: 1 },
       { id: 9 },
+      { permissionProfileId: 'x' },
+      { permissionProfileId: 0 },
+      { permissionProfileId: 1.5 },
+      { permissionProfileId: undefined },
+      { permissionProfileId: null },
+      { permissionProfileId: INACTIVE },
+      { permissionProfileId: 99 },
+      { role: 'ADMIN', permissionProfileId: LEGACY },
     ])('rejects %j', async (changes) => {
       const cookie = await login('lacuna');
       await post(cookie, { ...valid, ...changes }).expect(400);
@@ -328,6 +446,23 @@ describe('Users HTTP API', () => {
         [field]: valid[field as 'dni' | 'username'],
       }).expect(409);
       expect(response.body).toMatchObject({ statusCode: 409, field });
+    });
+
+    it('creates MASTER-managed ADMIN users without a profile', async () => {
+      const response = await post(await login('lacuna'), {
+        ...valid,
+        role: 'ADMIN',
+        permissionProfileId: null,
+      }).expect(201);
+      expect(response.body).toMatchObject({ permissionProfile: null });
+    });
+
+    it('explains a missing or unusable profile on the field', async () => {
+      const response = await post(await login('admin'), {
+        ...valid,
+        permissionProfileId: INACTIVE,
+      }).expect(400);
+      expect(response.body).toMatchObject({ field: 'permissionProfileId' });
     });
 
     it('forbids ADMIN to create ADMIN, and MASTER to create MASTER', async () => {
@@ -358,6 +493,7 @@ describe('Users HTTP API', () => {
       'password',
       'role',
       'isActive',
+      'permissionProfileId',
     ])('rejects null for %s', async (field) => {
       const before = { ...rows[2] };
       await patch(await login('lacuna'), 3, { [field]: null }).expect(400);
@@ -396,8 +532,39 @@ describe('Users HTTP API', () => {
 
     it('applies a role change to the open session', async () => {
       const admin = await login('admin');
-      await patch(await login('lacuna'), 2, { role: 'EMPLOYEE' }).expect(200);
+      await patch(await login('lacuna'), 2, {
+        role: 'EMPLOYEE',
+        permissionProfileId: LEGACY,
+      }).expect(200);
       await http().get('/api/users').set('Cookie', admin).expect(403);
+    });
+
+    it('requires a profile to demote to EMPLOYEE', async () => {
+      const master = await login('lacuna');
+      await patch(master, 2, { role: 'EMPLOYEE' }).expect(400);
+      await patch(master, 2, {
+        role: 'EMPLOYEE',
+        permissionProfileId: INACTIVE,
+      }).expect(400);
+      expect(rows[1]).toMatchObject({ role: Role.ADMIN, permissionProfileId: null });
+    });
+
+    it('clears the profile when promoting to ADMIN', async () => {
+      await patch(await login('lacuna'), 3, { role: 'ADMIN' }).expect(200);
+      expect(rows[2]).toMatchObject({ role: Role.ADMIN, permissionProfileId: null });
+    });
+
+    it('changes the profile of an employee', async () => {
+      const response = await patch(await login('admin'), 3, {
+        permissionProfileId: USER_MANAGER,
+      }).expect(200);
+      expect(response.body).toMatchObject({
+        permissionProfile: { id: USER_MANAGER, name: 'Personal' },
+      });
+      await patch(await login('admin'), 3, {
+        permissionProfileId: INACTIVE,
+      }).expect(400);
+      expect(rows[2]?.permissionProfileId).toBe(USER_MANAGER);
     });
 
     it('re-issues the cookie after changing the own password', async () => {
@@ -408,6 +575,206 @@ describe('Users HTTP API', () => {
       expect((response.get('Set-Cookie') ?? []).join()).toContain('HttpOnly');
       await me(oldCookie).expect(401);
       await me(cookieOf(response)).expect(200);
+    });
+  });
+  describe('assignable profiles', () => {
+    const assignable = (cookie: string) =>
+      http().get('/api/users/assignable-profiles').set('Cookie', cookie);
+
+    it.each(['lacuna', 'admin'])(
+      'gives %s every active profile, by name',
+      async (username) => {
+        const response = await assignable(await login(username)).expect(200);
+        expect(response.body).toEqual([
+          { id: LEGACY, name: 'Empleado (heredado)' },
+          { id: USER_MANAGER, name: 'Personal' },
+          { id: SALES, name: 'Ventas' },
+        ]);
+        expect(response.get('Cache-Control')).toBe('no-store');
+      },
+    );
+
+    it('gives an EMPLOYEE with FULL in USERS only the profiles it dominates', async () => {
+      rows.push({
+        ...newRow(4, 'clerk', Role.EMPLOYEE),
+        permissionProfileId: USER_MANAGER,
+      });
+      const response = await assignable(await login('clerk')).expect(200);
+      expect(response.body).toEqual([
+        { id: LEGACY, name: 'Empleado (heredado)' },
+        { id: USER_MANAGER, name: 'Personal' },
+      ]);
+    });
+
+    it('needs FULL in USERS, not READ', async () => {
+      profiles[2]!.permissions = [{ section: 'USERS', level: 'READ' }];
+      rows.push({
+        ...newRow(4, 'clerk', Role.EMPLOYEE),
+        permissionProfileId: USER_MANAGER,
+      });
+      const cookie = await login('clerk');
+      await http().get('/api/users').set('Cookie', cookie).expect(200);
+      await assignable(cookie).expect(403);
+      await assignable(await login('employee')).expect(403);
+    });
+
+    it('answers 401 without a session', async () => {
+      await http().get('/api/users/assignable-profiles').expect(401);
+    });
+  });
+
+  describe('EMPLOYEE with FULL in USERS', () => {
+    beforeEach(() => {
+      rows.push({ ...newRow(4, 'clerk', Role.EMPLOYEE), permissionProfileId: USER_MANAGER });
+    });
+
+    it('reads and manages employees', async () => {
+      const cookie = await login('clerk');
+      await http().get('/api/users').set('Cookie', cookie).expect(200);
+      await http().get('/api/users/3').set('Cookie', cookie).expect(200);
+      await post(cookie, valid).expect(201);
+      await patch(cookie, 3, { firstName: 'Juan', isActive: false }).expect(200);
+      expect(rows[2]).toMatchObject({ firstName: 'Juan', isActive: false, updaterUserId: 4 });
+    });
+
+    it('never touches MASTER or ADMIN users nor assigns their roles', async () => {
+      const cookie = await login('clerk');
+      await post(cookie, { ...valid, role: 'ADMIN', permissionProfileId: null }).expect(403);
+      await patch(cookie, 1, { firstName: 'X' }).expect(403);
+      await patch(cookie, 2, { firstName: 'X' }).expect(403);
+      await patch(cookie, 3, { role: 'ADMIN' }).expect(403);
+      expect(rows).toHaveLength(4);
+      expect(rows[2]?.role).toBe(Role.EMPLOYEE);
+    });
+
+    it('cannot change its own account, role, state or profile', async () => {
+      const cookie = await login('clerk');
+      for (const body of [
+        { username: 'other' },
+        { isActive: false },
+        { permissionProfileId: LEGACY },
+      ]) {
+        await patch(cookie, 4, body).expect(403);
+      }
+      await patch(cookie, 4, { firstName: 'Clara' }).expect(200);
+    });
+
+    it('only sees EMPLOYEE users', async () => {
+      const cookie = await login('clerk');
+      await http().get('/api/users').set('Cookie', cookie).expect(200);
+      expect(prisma.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ role: Role.EMPLOYEE }) as object,
+        }),
+      );
+      const filtered = await http()
+        .get('/api/users')
+        .query({ role: 'ADMIN' })
+        .set('Cookie', cookie)
+        .expect(200);
+      expect(filtered.body).toMatchObject({ items: [], total: 0 });
+      await http().get('/api/users/1').set('Cookie', cookie).expect(404);
+      await http().get('/api/users/2').set('Cookie', cookie).expect(404);
+    });
+
+    describe('against a peer with more permissions', () => {
+      beforeEach(() => {
+        rows.push({
+          ...newRow(5, 'seller', Role.EMPLOYEE),
+          permissionProfileId: SALES,
+        });
+      });
+
+      it('cannot reset its password nor edit it', async () => {
+        const cookie = await login('clerk');
+        const response = await patch(cookie, 5, {
+          password: 'taken-over',
+        }).expect(403);
+        expect((response.body as { message: string }).message).toContain(
+          'más permisos que los suyos',
+        );
+        expect(response.body).not.toHaveProperty('field');
+        await patch(cookie, 5, { isActive: false }).expect(403);
+        expect(rows[4]).toMatchObject({ isActive: true, updaterUserId: null });
+        await login('seller');
+      });
+
+      it('cannot hand out the stronger profile', async () => {
+        const cookie = await login('clerk');
+        const refused = await post(cookie, {
+          ...valid,
+          permissionProfileId: SALES,
+        }).expect(403);
+        expect(refused.body).toMatchObject({
+          message:
+            'No puede asignar un perfil de permisos con más permisos que los suyos.',
+          field: 'permissionProfileId',
+        });
+        await patch(cookie, 3, { permissionProfileId: SALES }).expect(403);
+        expect(rows).toHaveLength(5);
+        expect(rows[2]?.permissionProfileId).toBe(LEGACY);
+      });
+
+      it('may reset the password of a dominated peer', async () => {
+        const cookie = await login('clerk');
+        await patch(cookie, 3, { password: 'new-password' }).expect(200);
+        await login('employee', 'new-password');
+        await patch(cookie, 3, { permissionProfileId: USER_MANAGER }).expect(
+          200,
+        );
+      });
+
+      it('lets ADMIN manage the stronger peer', async () => {
+        const cookie = await login('admin');
+        await patch(cookie, 5, { password: 'new-password' }).expect(200);
+        await patch(cookie, 3, { permissionProfileId: SALES }).expect(200);
+      });
+    });
+
+    it('loses the access at once when the profile changes', async () => {
+      const cookie = await login('clerk');
+      profiles[2]!.permissions = [{ section: 'USERS', level: 'READ' }];
+      await http().get('/api/users').set('Cookie', cookie).expect(200);
+      await patch(cookie, 3, { firstName: 'X' }).expect(403);
+      profiles[2]!.isActive = false;
+      await http().get('/api/users').set('Cookie', cookie).expect(403);
+    });
+  });
+
+  describe('session permissions', () => {
+    it.each(['lacuna', 'admin'])('gives %s FULL everywhere', async (username) => {
+      const response = await me(await login(username)).expect(200);
+      expect((response.body as { permissions: object }).permissions).toEqual({
+        SELECTOR: 'FULL',
+        PRODUCTS: 'FULL',
+        SECTORS: 'FULL',
+        CATEGORIES: 'FULL',
+        ATTRIBUTES: 'FULL',
+        TAGS: 'FULL',
+        USERS: 'FULL',
+      });
+    });
+
+    it('gives an employee the levels of its profile', async () => {
+      const response = await me(await login('employee')).expect(200);
+      expect(response.body).toEqual({
+        id: 3,
+        username: 'employee',
+        role: 'EMPLOYEE',
+        permissions: LEGACY_EMPLOYEE_LEVELS,
+      });
+    });
+
+    it('fills missing sections with NONE and blanks an inactive profile', async () => {
+      rows[2]!.permissionProfileId = SALES;
+      const cookie = await login('employee');
+      const active = await me(cookie).expect(200);
+      expect((active.body as { permissions: object }).permissions).toMatchObject({ PRODUCTS: 'FULL', USERS: 'NONE' });
+      profiles[3]!.isActive = false;
+      const inactive = await me(cookie).expect(200);
+      expect(Object.values((inactive.body as { permissions: object }).permissions)).toEqual(
+        Array(7).fill('NONE'),
+      );
     });
   });
 });

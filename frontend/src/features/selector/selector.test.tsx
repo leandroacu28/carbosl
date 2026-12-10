@@ -205,15 +205,16 @@ beforeEach(() => {
 describe("SelectorView", () => {
   it("colors each tag by its dimension and names the dimension", async () => {
     renderView();
-    const tags = await screen.findByRole("list", { name: "Clasificación" });
-    const tag = within(tags).getByText("Petroquímica y refinería");
-    // The first dimension's color; the name is read, not only seen.
+    const groups = await screen.findByRole("group", { name: "Clasificación" });
+    // Tags are grouped under a visible dimension label.
+    const industry = within(groups).getByRole("list", { name: "Industria" });
+    const tag = within(industry).getByText("Petroquímica y refinería");
+    // The first dimension's color.
     expect(tag).toHaveClass("bg-sky-50");
     expect(tag).toHaveAttribute(
       "title",
       "Industria: Petroquímica y refinería",
     );
-    expect(tag).toHaveTextContent("Industria: Petroquímica y refinería");
   });
 
   it("renders the facets with their counts", async () => {
@@ -253,8 +254,14 @@ describe("SelectorView", () => {
     const fieldset = temperature.closest("fieldset")!;
     expect(fieldset).toHaveTextContent("Temperatura máxima de uso continuo");
     expect(fieldset).toHaveTextContent(
-      "Disponible: 1700 – 1870 ºC · 1 sin dato",
+      "Disponible: 1700 – 1870 °C · 1 sin dato",
     );
+    // A temperature also shows its range on the thermal scale.
+    expect(
+      within(fieldset).getByRole("img", {
+        name: "Rango disponible: 1700 a 1870 °C",
+      }),
+    ).toBeInTheDocument();
     // The other properties come after the option and tag facets.
     const fired = screen.getByText("Cocido a").closest("fieldset")!;
     expect(
@@ -574,8 +581,14 @@ describe("SelectorView", () => {
     ).toBeVisible();
     const card = screen.getByRole("article");
     expect(card).toHaveTextContent(
-      "Temperatura máxima de uso continuo:1870 ºC",
+      "Temperatura máxima de uso continuo:1870 °C",
     );
+    // The typed bound stands out over the available range.
+    expect(
+      screen.getByRole("img", {
+        name: "Rango disponible: 1700 a 1870 °C; seleccionado: desde 1600 °C",
+      }),
+    ).toBeInTheDocument();
   });
 
   it("shows an empty state and clears the filters", async () => {

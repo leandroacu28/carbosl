@@ -10,9 +10,9 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { Role } from '@prisma/client';
+import { PermissionSection } from '@prisma/client';
 import type { AuthUser } from '../../common/auth-user';
-import { CurrentUser, Roles } from '../../common/decorators';
+import { CurrentUser, RequireSection } from '../../common/decorators';
 import type { Page } from '../../common/page-query.dto';
 import {
   type AttributeDetailView,
@@ -25,26 +25,28 @@ import {
   UpdateAttributeDto,
 } from './dto/attribute.dto';
 
-/** Every signed-in user can read the catalog; MASTER and ADMIN edit it. */
+/** Reading needs READ in the section and editing FULL; see RequireSection. */
 @ApiTags('catalog')
 @Controller('attributes')
 export class AttributesController {
   constructor(private readonly attributes: AttributesService) {}
 
   @Get()
+  @RequireSection(PermissionSection.ATTRIBUTES, 'READ')
   @Header('Cache-Control', 'no-store')
   list(@Query() query: ListAttributesDto): Promise<Page<AttributeView>> {
     return this.attributes.list(query);
   }
 
   @Get(':id')
+  @RequireSection(PermissionSection.ATTRIBUTES, 'READ')
   @Header('Cache-Control', 'no-store')
   get(@Param('id', ParseIntPipe) id: number): Promise<AttributeDetailView> {
     return this.attributes.get(id);
   }
 
   @Post()
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.ATTRIBUTES, 'FULL')
   create(
     @CurrentUser() actor: AuthUser,
     @Body() dto: CreateAttributeDto,
@@ -53,7 +55,7 @@ export class AttributesController {
   }
 
   @Patch(':id')
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.ATTRIBUTES, 'FULL')
   update(
     @CurrentUser() actor: AuthUser,
     @Param('id', ParseIntPipe) id: number,

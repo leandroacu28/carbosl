@@ -38,7 +38,7 @@ export const DETAIL_REQUIRED_MESSAGE =
 /** Sheets have a few dozen values; these only bound the request. */
 export const MAX_VALUES = 500;
 export const MAX_POINTS = 20;
-/** Test temperatures in ºC. */
+/** Test temperatures in °C. */
 export const MIN_TEMPERATURE = -273;
 export const MAX_TEMPERATURE = 5000;
 
@@ -61,7 +61,7 @@ const NullableText = (field: string, max: number) =>
   );
 
 export class SeriesPointDto {
-  @ApiPropertyOptional({ description: 'Test temperature in ºC.' })
+  @ApiPropertyOptional({ description: 'Test temperature in °C.' })
   @IsOptional()
   @IsInt({ message: 'La temperatura de ensayo debe ser un número entero.' })
   @Min(MIN_TEMPERATURE, { message: 'La temperatura de ensayo no es válida.' })
@@ -97,7 +97,7 @@ export class SheetValueDto {
   @id('La opción no es válida.')
   optionId?: number | null;
 
-  @ApiPropertyOptional({ example: '5 hs, 1665 ºC' })
+  @ApiPropertyOptional({ example: '5 hs, 1665 °C' })
   @NullableText('La condición de ensayo', CONDITION_MAX_LENGTH)
   condition?: string | null;
 
@@ -146,14 +146,12 @@ export class CreateRevisionDto extends SaveRevisionDto {
 }
 
 /**
- * A new revision starts as a copy of the current one and must say why it was
- * created. The optional detail of the parent is omitted so its IsOptional
- * does not apply here.
+ * A new revision is created with its sheet values in one step (the client
+ * edits a draft copied from the current one and sends it only on save) and
+ * must say why it was created. The optional detail of the parent is omitted
+ * so its IsOptional does not apply here.
  */
-export class NewRevisionDto extends OmitType(CreateRevisionDto, [
-  'values',
-  'detail',
-]) {
+export class NewRevisionDto extends OmitType(CreateRevisionDto, ['detail']) {
   @ApiProperty({
     maxLength: DETAIL_MAX_LENGTH,
     example: 'Cambio de proveedor de materia prima.',

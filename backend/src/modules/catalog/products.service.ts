@@ -355,12 +355,10 @@ export class ProductsService {
   }
 
   /**
-   * Starts a revision as a copy of the current one, which is frozen from then
-   * on. Values of attributes no longer in the sector template are left out.
-   *
-   * The copy is not validated on purpose: if the template gained a required
-   * attribute or an option was deactivated, the user fixes it in the new
-   * revision, and saving it (saveRevision) validates everything.
+   * Creates a revision with its values in one transaction; the revision that
+   * was current is frozen from then on. The values are validated against the
+   * sector template exactly like create and saveRevision do, so nothing is
+   * written when they are invalid or the number is taken.
    */
   async createRevision(
     actor: AuthUser,
@@ -379,32 +377,7 @@ export class ProductsService {
             field: 'number',
           });
         }
-        const template = await tx.sectorAttribute.findMany({
-          where: { sectorId },
-          select: { attributeId: true },
-        });
-        const inTemplate = new Set(template.map((row) => row.attributeId));
-        const values = latest
-          ? await tx.sheetValue.findMany({
-              where: { revisionId: latest.id },
-              select: {
-                attributeId: true,
-                text: true,
-                optionId: true,
-                condition: true,
-                ...BOUNDS,
-                points: {
-                  select: {
-                    position: true,
-                    temperature: true,
-                    text: true,
-                    ...BOUNDS,
-                  },
-                  orderBy: { position: 'asc' },
-                },
-              },
-            })
-          : [];
+        const values = await buildValues(tx, sectorId, dto.values);
         await tx.sheetRevision.create({
           data: {
             productId: id,
@@ -412,14 +385,7 @@ export class ProductsService {
             date,
             detail: dto.detail,
             creatorUserId: actor.id,
-            values: {
-              create: values
-                .filter((value) => inTemplate.has(value.attributeId))
-                .map(({ points, ...value }) => ({
-                  ...value,
-                  points: { create: points },
-                })),
-            },
+            values: { create: values },
           },
           select: { id: true },
         });

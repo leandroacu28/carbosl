@@ -19,7 +19,7 @@ export default function RootLayout({
       <body className="flex min-h-full flex-col">
         <ThemeProvider>
           <TooltipProvider>{children}</TooltipProvider>
-          <Toaster position="top-right" containerAriaLabel="Notificaciones" />
+          <Toaster position="bottom-right" containerAriaLabel="Notificaciones" />
         </ThemeProvider>
       </body>
     </html>

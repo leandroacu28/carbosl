@@ -10,9 +10,9 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { Role } from '@prisma/client';
+import { PermissionSection } from '@prisma/client';
 import type { AuthUser } from '../../common/auth-user';
-import { CurrentUser, Roles } from '../../common/decorators';
+import { CurrentUser, RequireSection } from '../../common/decorators';
 import type { Page } from '../../common/page-query.dto';
 import {
   CategoriesService,
@@ -25,26 +25,28 @@ import {
   UpdateCategoryDto,
 } from './dto/category.dto';
 
-/** Every signed-in user can read the catalog; MASTER and ADMIN edit it. */
+/** Reading needs READ in the section and editing FULL; see RequireSection. */
 @ApiTags('catalog')
 @Controller('categories')
 export class CategoriesController {
   constructor(private readonly categories: CategoriesService) {}
 
   @Get()
+  @RequireSection(PermissionSection.CATEGORIES, 'READ')
   @Header('Cache-Control', 'no-store')
   list(@Query() query: ListCategoriesDto): Promise<Page<CategoryView>> {
     return this.categories.list(query);
   }
 
   @Get(':id')
+  @RequireSection(PermissionSection.CATEGORIES, 'READ')
   @Header('Cache-Control', 'no-store')
   get(@Param('id', ParseIntPipe) id: number): Promise<CategoryDetailView> {
     return this.categories.get(id);
   }
 
   @Post()
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.CATEGORIES, 'FULL')
   create(
     @CurrentUser() actor: AuthUser,
     @Body() dto: CreateCategoryDto,
@@ -53,7 +55,7 @@ export class CategoriesController {
   }
 
   @Patch(':id')
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.CATEGORIES, 'FULL')
   update(
     @CurrentUser() actor: AuthUser,
     @Param('id', ParseIntPipe) id: number,

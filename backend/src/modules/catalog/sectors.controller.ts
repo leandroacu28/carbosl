@@ -10,9 +10,9 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { Role } from '@prisma/client';
+import { PermissionSection } from '@prisma/client';
 import type { AuthUser } from '../../common/auth-user';
-import { CurrentUser, Roles } from '../../common/decorators';
+import { CurrentUser, RequireSection } from '../../common/decorators';
 import type { Page } from '../../common/page-query.dto';
 import {
   CreateSectorDto,
@@ -25,26 +25,28 @@ import {
   type SectorView,
 } from './sectors.service';
 
-/** Every signed-in user can read the catalog; MASTER and ADMIN edit it. */
+/** Reading needs READ in the section and editing FULL; see RequireSection. */
 @ApiTags('catalog')
 @Controller('sectors')
 export class SectorsController {
   constructor(private readonly sectors: SectorsService) {}
 
   @Get()
+  @RequireSection(PermissionSection.SECTORS, 'READ')
   @Header('Cache-Control', 'no-store')
   list(@Query() query: ListSectorsDto): Promise<Page<SectorView>> {
     return this.sectors.list(query);
   }
 
   @Get(':id')
+  @RequireSection(PermissionSection.SECTORS, 'READ')
   @Header('Cache-Control', 'no-store')
   get(@Param('id', ParseIntPipe) id: number): Promise<SectorDetailView> {
     return this.sectors.get(id);
   }
 
   @Post()
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.SECTORS, 'FULL')
   create(
     @CurrentUser() actor: AuthUser,
     @Body() dto: CreateSectorDto,
@@ -53,7 +55,7 @@ export class SectorsController {
   }
 
   @Patch(':id')
-  @Roles(Role.ADMIN)
+  @RequireSection(PermissionSection.SECTORS, 'FULL')
   update(
     @CurrentUser() actor: AuthUser,
     @Param('id', ParseIntPipe) id: number,

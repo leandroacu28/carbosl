@@ -8,6 +8,8 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // The production image runs `node server.js` from .next/standalone.
+  output: "standalone",
   // The indicator covers the logout and dialog buttons.
   devIndicators: false,
   poweredByHeader: false,

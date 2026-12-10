@@ -27,7 +27,7 @@ export function StatusFilter({ value, onChange, gender }: StatusFilterProps) {
   return (
     <div className="w-full sm:w-44">
       <NativeSelect
-        className="h-9"
+        className="h-9 bg-card"
         aria-label="Filtrar por estado"
         value={value === undefined ? "" : value ? "active" : "inactive"}
         onChange={(event) =>
